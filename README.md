@@ -28,7 +28,6 @@
 | **IR Blaster / NFC / GNSS** | `MEDT00B0`, `MEDT00C0`, `MEDT00E0` | ❌ Не работает (WIP) | `mt6899ir`, `mt6899nfc`, `mt6899gnss` — исходники/скелеты есть, в Windows не работают |
 | **WDB (Windows Debug Bridge)** | `ROOT\MT6899WDB` | ✅ Работает | `mt6899wdb` + `wdb` / `wdb-fm` / `wdbd` |
 | **Экосистема утилит** | Android / Windows / OFox | ✅ Готово | `SiCommander`, `SiPart`, `RodinWin11Kit`, `TouchKBToggle` |
-| **postmarketOS (Linux 6.6 bringup)** | Slot B | 🧪 Диагностика | Пройдены kernel, display/touch, `/dev/mali0`, `rodin-vendor-display`, `rodin-gis-prepare`, старт `gdm` |
 
 ---
 
