@@ -1,0 +1,8 @@
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR AMD64)
+set(CMAKE_C_COMPILER "D:/llvm-mingw/bin/arm64ec-w64-mingw32-clang.exe")
+set(CMAKE_CXX_COMPILER "D:/llvm-mingw/bin/arm64ec-w64-mingw32-clang++.exe")
+set(CMAKE_ASM_COMPILER "D:/llvm-mingw/bin/arm64ec-w64-mingw32-clang.exe")
+set(CMAKE_RC_COMPILER "D:/llvm-mingw/bin/arm64ec-w64-mingw32-windres.exe")
+set(CMAKE_C_FLAGS_INIT "-D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00")
+set(CMAKE_SHARED_LINKER_FLAGS_INIT "-static-libgcc -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic")

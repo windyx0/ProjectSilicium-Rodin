@@ -1,0 +1,193 @@
+Argument to option 'c' missing
+KernelSU
+
+Usage: su [options] [-] [user [argument...]]
+
+Options:
+    -c, --command COMMAND
+                        pass COMMAND to the invoked shell
+    -h, --help          display this help message and exit
+    -l, --login         pretend the shell to be a login shell
+    -p, --preserve-environment 
+                        preserve the entire environment
+    -s, --shell SHELL   use SHELL instead of the default /system/bin/sh
+    -v, --version       display version number and exit
+    -V                  display version code and exit
+    -M, --mount-master  force run in the global mount namespace
+    -g, --group GROUP   Specify the primary group
+    -G, --supp-group GROUP
+                        Specify a supplementary group. The first specified
+                        supplementary group is also used as a primary group if
+                        the option -g is not specified.
+    -W, --no-wrapper    don't use ksu fd wrapper
+        --ksu-no-new-privs 
+                        Prevent this process (and its children) from privilege
+                        re-escalation via KernelSU Next
+    -Z, --context CONTEXT
+                        Specify the SELinux context
+=== UNAME ===
+Linux localhost 6.6.142-EVONIX-COS-V3.5 #1 SMP PREEMPT Thu Sep 24 16:57:24 +0545 2026 aarch64 Toybox
+=== MALI SYSFS ===
+total 0
+drwxr-xr-x   8 root   root      0 2026-12-24 14:50 .
+drwxr-xr-x 702 root   root      0 2026-12-24 14:50 ..
+--w-------   1 root   root   4096 2026-12-24 14:53 add_prioritized_process
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 core_mask
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 csg_scheduling_period
+drwxr-xr-x   3 root   root      0 2026-12-24 14:50 devfreq
+lrwxrwxrwx   1 root   root      0 2026-12-24 14:53 driver -> ../../../../bus/platform/drivers/mali
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 driver_override
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 dvfs_hint_26m_perf_cnting
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 dvfs_period
+drwxr-xr-x   7 root   root      0 2026-12-24 14:53 firmware_config
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 force_cache_sync
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 force_reclaim
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 fw_timeout
+-r--r--r--   1 root   root   4096 2026-12-24 14:53 gpuinfo
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 idle_hysteresis_time
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 idle_hysteresis_time_ns
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 ipa_enable
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 lp_mem_pool_max_size
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 lp_mem_pool_size
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 mcu_shader_pwroff_timeout
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 mcu_shader_pwroff_timeout_ns
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 mem_pool_max_size
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 mem_pool_size
+drwxr-xr-x   2 root   root      0 2026-12-24 14:53 mempool
+drwxr-xr-x   3 root   root      0 2026-12-24 14:50 misc
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 mmu_dbg_config
+-r--r--r--   1 root   root   4096 2026-12-24 14:53 modalias
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 mtk_fwlog_enable_mask
+lrwxrwxrwx   1 root   root      0 2026-12-24 14:53 of_node -> ../../../../firmware/devicetree/base/soc/mali@13000000
+-rw-rw----   1 system system 4096 2026-12-24 14:50 pm_poweroff
+drwxr-xr-x   2 root   root      0 2026-12-24 14:53 power
+-rw-rw-r--   1 system system 4096 2026-12-24 14:50 power_policy
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 progress_timeout
+--w-------   1 root   root   4096 2026-12-24 14:53 remove_prioritized_process
+-rw-r--r--   1 root   root   4096 2026-12-24 14:53 reset_timeout
+drwxr-xr-x   2 root   root      0 2026-12-24 14:53 scheduling
+lrwxrwxrwx   1 root   root      0 2026-12-24 14:53 subsystem -> ../../../../bus/platform
+lrwxrwxrwx   1 root   root      0 2026-12-24 14:53 supplier:platform:ged -> ../../../virtual/devlink/platform:ged--platform:13000000.mali
+--- /sys/devices/platform/soc/13000000.mali/gpuinfo ---
+Mali-G720 7 cores r0p1 0x0C080700
+--- /sys/devices/platform/soc/13000000.mali/core_mask ---
+Current debug core mask : 0x150055
+Current desired core mask : 0x150055
+Current in use core mask : 0x150055
+Available core mask : 0x150055
+--- /sys/devices/platform/soc/13000000.mali/firmware_config ---
+cat: /sys/devices/platform/soc/13000000.mali/firmware_config: Is a directory
+=== GPUFREQ V2 ===
+--- /proc/gpufreqv2/gpufreq_status ---
+[GPUFREQ-DEBUG] Current Status of GPUFREQ
+[GPU   OPP]      Index: 40, Freq:  260000, Volt:  60000, Vsram:  75000
+[STACK OPP]      Index: 40, Freq:  260000, Volt:  60000, Vsram:  75000
+[GPU   REALOPP]  FmeterFreq:  273710, OutFreq:  286000, ReguVolt:  45000, ReguVsram:  75000
+[STACK REALOPP]  FmeterFreq:  260000, OutFreq:  260000, ReguVolt:  45000, ReguVsram:  75000
+[GPU   Segment]  SegmentID: 1, WorkingOPPNum: 41, SignedOPPNum: 53, DACLow:      0
+[STACK Segment]  SegmentID: 1, WorkingOPPNum: 41, SignedOPPNum: 53, DACLow:      0
+[PPM Ceiling]    LimitIndex: 23, Limiter:  3, Priority:  7
+[PPM Floor]      LimitIndex: 40, Limiter:  0, Priority:  9
+[Power State]    PowerCount: 1, Active: 1, CG: 2, MTCMOS: 1, BUCK: 1
+[Power State]    Timestamp: 25355584752, DVFSState: 0x0000
+[Power State]    PowerStatus: 0xfe00ff6f, ShaderPresent: 0x00150055
+[MFGSYS Config]  DualBuck: True, GPUEBSupport: On, StressTest: Off
+[MFGSYS Config]  AgingMargin: Off, AVSMargin: Off, GPM1.0: Off, GPM3.0: On, DFD: 2.0
+[MFGSYS Config]  Temperature: 56'C, GPUTemperComp: 0/0, STACKTemperComp: 0/0
+[MFGSYS Config]  DBGVer: 0x20240924, KDBGVer: 0x20240812, PTPVer: 0x0002, SBVer: 0x0000, CType: 0
+[PTP3 Config]    PTP3: On, DVFSMode: HW_LOOP, ImaxProt: 3.5, HBVCFreq: On, HBVCVolt: On
+[PTP3 Config]    BRCAST: AutoDMA, DELSEL: HW, PreOC: On (C=0, T=0, F=7)
+[PTP3 Config]    SES_TOP: Off, SES_ST: Off, SES_Scheduler: Off
+[PTP3 Config]    FLL: On, ATMC: On, Vmeter: On, Tmeter: On, CPmeter: On, CTT: Off
+[PTP3 Config]    InFreq: 260/260, OutFreq: 286/286, CC: 5/5, FC: 61/58, Mode: Normal
+--- /proc/gpufreqv2/gpu_working_opp_table ---
+[00] freq: 1300000, volt:  93750, vsram:  93750
+[01] freq: 1274000, volt:  92500, vsram:  92500
+[02] freq: 1248000, volt:  91875, vsram:  91875
+[03] freq: 1222000, volt:  91250, vsram:  91250
+[04] freq: 1196000, volt:  90000, vsram:  90000
+[05] freq: 1170000, volt:  89375, vsram:  89375
+[06] freq: 1144000, volt:  88750, vsram:  88750
+[07] freq: 1118000, volt:  87500, vsram:  87500
+[08] freq: 1092000, volt:  86875, vsram:  86875
+[09] freq: 1066000, volt:  86250, vsram:  86250
+[10] freq: 1040000, volt:  85000, vsram:  85000
+[11] freq: 1014000, volt:  84375, vsram:  84375
+[12] freq:  988000, volt:  83750, vsram:  83750
+[13] freq:  962000, volt:  82500, vsram:  82500
+[14] freq:  936000, volt:  81875, vsram:  81875
+[15] freq:  910000, volt:  81250, vsram:  81250
+[16] freq:  884000, volt:  80000, vsram:  80000
+[17] freq:  858000, volt:  79375, vsram:  79375
+[18] freq:  832000, volt:  78750, vsram:  78750
+[19] freq:  806000, volt:  77500, vsram:  77500
+[20] freq:  780000, volt:  76875, vsram:  76875
+[21] freq:  754000, volt:  76250, vsram:  76250
+[22] freq:  728000, volt:  75000, vsram:  75000
+[23] freq:  702000, volt:  74375, vsram:  75000
+[24] freq:  676000, volt:  73750, vsram:  75000
+[25] freq:  650000, volt:  72500, vsram:  75000
+[26] freq:  624000, volt:  71875, vsram:  75000
+[27] freq:  598000, volt:  71250, vsram:  75000
+[28] freq:  572000, volt:  70000, vsram:  75000
+[29] freq:  546000, volt:  69375, vsram:  75000
+[30] freq:  520000, volt:  68750, vsram:  75000
+[31] freq:  494000, volt:  67500, vsram:  75000
+[32] freq:  468000, volt:  66875, vsram:  75000
+[33] freq:  442000, volt:  66250, vsram:  75000
+[34] freq:  416000, volt:  65000, vsram:  75000
+[35] freq:  390000, volt:  64375, vsram:  75000
+[36] freq:  364000, volt:  63750, vsram:  75000
+[37] freq:  338000, volt:  62500, vsram:  75000
+[38] freq:  312000, volt:  61875, vsram:  75000
+[39] freq:  286000, volt:  61250, vsram:  75000
+[40] freq:  260000, volt:  60000, vsram:  75000
+--- /proc/gpufreqv2/stack_working_opp_table ---
+[00] freq: 1300000, volt:  93500, vsram:  93500
+[01] freq: 1274000, volt:  92500, vsram:  92500
+[02] freq: 1248000, volt:  92000, vsram:  92000
+[03] freq: 1222000, volt:  91000, vsram:  91000
+[04] freq: 1196000, volt:  90000, vsram:  90000
+[05] freq: 1170000, volt:  89500, vsram:  89500
+[06] freq: 1144000, volt:  88500, vsram:  88500
+[07] freq: 1118000, volt:  87500, vsram:  87500
+[08] freq: 1092000, volt:  87000, vsram:  87000
+[09] freq: 1066000, volt:  86000, vsram:  86000
+[10] freq: 1040000, volt:  85000, vsram:  85000
+[11] freq: 1014000, volt:  84500, vsram:  84500
+[12] freq:  988000, volt:  83500, vsram:  83500
+[13] freq:  962000, volt:  82500, vsram:  82500
+[14] freq:  936000, volt:  82000, vsram:  82000
+[15] freq:  910000, volt:  81000, vsram:  81000
+[16] freq:  884000, volt:  80000, vsram:  80000
+[17] freq:  858000, volt:  79500, vsram:  79500
+[18] freq:  832000, volt:  78500, vsram:  78500
+[19] freq:  806000, volt:  77500, vsram:  77500
+[20] freq:  780000, volt:  77000, vsram:  77000
+[21] freq:  754000, volt:  76000, vsram:  76000
+[22] freq:  728000, volt:  75000, vsram:  75000
+[23] freq:  702000, volt:  74500, vsram:  75000
+[24] freq:  676000, volt:  73500, vsram:  75000
+[25] freq:  650000, volt:  72500, vsram:  75000
+[26] freq:  624000, volt:  72000, vsram:  75000
+[27] freq:  598000, volt:  71000, vsram:  75000
+[28] freq:  572000, volt:  70000, vsram:  75000
+[29] freq:  546000, volt:  69500, vsram:  75000
+[30] freq:  520000, volt:  68500, vsram:  75000
+[31] freq:  494000, volt:  67500, vsram:  75000
+[32] freq:  468000, volt:  67000, vsram:  75000
+[33] freq:  442000, volt:  66000, vsram:  75000
+[34] freq:  416000, volt:  65000, vsram:  75000
+[35] freq:  390000, volt:  64500, vsram:  75000
+[36] freq:  364000, volt:  63500, vsram:  75000
+[37] freq:  338000, volt:  62500, vsram:  75000
+[38] freq:  312000, volt:  62000, vsram:  75000
+[39] freq:  286000, volt:  61000, vsram:  75000
+[40] freq:  260000, volt:  60000, vsram:  75000
+=== DMESG (mali/gpueb/gpufreq/csffw) ===
+[   63.460723] get gpueb channel IPI_ID_PPB fail
+[  109.542893] get gpueb channel IPI_ID_PPB fail
+[  125.870736] mali 13000000.mali: Could not get a valid AS for group 0 of context 7696_19 on slot 0
+[  125.871252] mali 13000000.mali: Could not get a valid AS for group 0 of context 1604_6 on slot 0
+[  134.289544] mali 13000000.mali: Tiler heap reclaim scan freed pages: 2048 (unused: 2560)
+[  176.108596] get gpueb channel IPI_ID_PPB fail

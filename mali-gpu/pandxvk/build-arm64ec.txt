@@ -1,0 +1,15 @@
+[binaries]
+c = 'D:/llvm-mingw/bin/arm64ec-w64-mingw32-clang.exe'
+cpp = 'D:/llvm-mingw/bin/arm64ec-w64-mingw32-clang++.exe'
+ar = 'D:/llvm-mingw/bin/arm64ec-w64-mingw32-ar.exe'
+strip = 'D:/llvm-mingw/bin/arm64ec-w64-mingw32-strip.exe'
+windres = 'D:/llvm-mingw/bin/arm64ec-w64-mingw32-windres.exe'
+widl = 'D:/llvm-mingw/bin/arm64ec-w64-mingw32-widl.exe'
+glslangValidator = 'D:/panDXVK/tools/glslangValidator.bat'
+pkg-config = 'false'
+
+[host_machine]
+system = 'windows'
+cpu_family = 'aarch64'
+cpu = 'arm64ec'
+endian = 'little'

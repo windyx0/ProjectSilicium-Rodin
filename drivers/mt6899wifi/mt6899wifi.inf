@@ -1,0 +1,75 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=Net
+ClassGUID={4d36e972-e325-11ce-bfc1-08002be10318}
+Provider=%ProviderString%
+DriverVer=12/19/2026,1.0.0.1
+CatalogFile=mt6899wifi.cat
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+mt6899wifi.sys = 1,,
+
+[Manufacturer]
+%VendorName%=Standard,NTARM64
+
+[Standard.NTARM64]
+%Wifi.DeviceDesc%=Wifi_Install, ACPI\MEDT00F0
+
+[Wifi_Install.NT]
+Characteristics     = 0x84
+BusType             = 0
+*IfType             = 71
+*MediaType          = 16
+*PhysicalMediaType  = 9
+*IfConnectorPresent = 1
+*ConnectionType     = 1
+*DirectionType      = 0
+*AccessType         = 2
+*HardwareLoopback   = 0
+AddReg              = Wifi_AddReg
+CopyFiles           = Drivers_Dir
+
+[Wifi_AddReg]
+HKR, Ndi,            Service,    0, "mt6899wifi"
+HKR, Ndi\Interfaces, UpperRange, 0, "ndis5"
+HKR, Ndi\Interfaces, LowerRange, 0, "wlan,ethernet,vwifi"
+HKR, ,               EnableDhcp, 0x00010001, 1
+
+[Drivers_Dir]
+mt6899wifi.sys
+
+[Wifi_Install.NT.Services]
+AddService = mt6899wifi, %SPSVCINST_ASSOCSERVICE%, Wifi_Service_Inst
+
+[Wifi_Service_Inst]
+DisplayName    = %Wifi.ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\mt6899wifi.sys
+LoadOrderGroup = NDIS
+AddReg         = Wifi_Service_AddReg
+
+[Wifi_Service_AddReg]
+HKR, , BootFlags, 0x00010001, 0
+
+[Wifi_Install.NT.Wdf]
+KmdfService = mt6899wifi, Wifi_wdfsect
+
+[Wifi_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ProviderString = "Project Silicium"
+VendorName = "Xiaomi / MediaTek"
+DiskName = "Project Silicium MT6899 Wi-Fi 6 Driver Disk"
+Wifi.DeviceDesc = "MediaTek MT6899 ConnSys Wi-Fi 6 (CONNAC2x soc7_0)"
+Wifi.ServiceDesc = "MT6899 CONNAC2x WiFiCx Driver"

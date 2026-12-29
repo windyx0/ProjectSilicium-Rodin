@@ -1,0 +1,53 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=System
+ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider=%ProviderString%
+DriverVer=12/26/2026,1.0.0.2
+CatalogFile=mt6899wdb.cat
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+mt6899wdb.sys = 1,,
+
+[Manufacturer]
+%VendorName%=Standard,NTARM64
+
+[Standard.NTARM64]
+%Wdb.DeviceDesc%=Wdb_Install, ROOT\MT6899WDB
+
+[Wdb_Install.NT]
+CopyFiles=Drivers_Dir
+
+[Drivers_Dir]
+mt6899wdb.sys
+
+[Wdb_Install.NT.Services]
+AddService = mt6899wdb, %SPSVCINST_ASSOCSERVICE%, Wdb_Service_Inst
+
+[Wdb_Service_Inst]
+DisplayName    = %Wdb.ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\mt6899wdb.sys
+
+[Wdb_Install.NT.Wdf]
+KmdfService = mt6899wdb, Wdb_wdfsect
+
+[Wdb_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ProviderString = "Project Silicium"
+VendorName = "Xiaomi / MediaTek"
+DiskName = "Project Silicium MT6899 WDB USB Device Driver Disk"
+Wdb.DeviceDesc = "MT6899 WDB USB 2.0 Device Controller"
+Wdb.ServiceDesc = "MT6899 WDB (Windows Debug Bridge) Driver"

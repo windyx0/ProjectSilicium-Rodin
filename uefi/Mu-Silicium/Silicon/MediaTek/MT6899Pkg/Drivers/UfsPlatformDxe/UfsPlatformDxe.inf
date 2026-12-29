@@ -1,0 +1,40 @@
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = UfsPlatformDxe
+  FILE_GUID                      = A793DF8B-D9A3-4D90-95EA-9A74B8D43961
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = UfsPlatformDxeInitialize
+
+[Sources]
+  UfsPlatformDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  ArmPkg/ArmPkg.dec
+  Silicon/MediaTek/MediaTekPkg/MediaTekPkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  MemoryAllocationLib
+  BaseMemoryLib
+  BaseLib
+  DebugLib
+  IoLib
+  DevicePathLib
+  CacheMaintenanceLib
+  ArmLib
+
+[Protocols]
+  gEdkiiUfsHostControllerProtocolGuid           ## PRODUCES
+  gEdkiiUfsHcPlatformProtocolGuid               ## PRODUCES
+  gEfiDevicePathProtocolGuid                    ## PRODUCES
+  gEfiCpuArchProtocolGuid                       ## CONSUMES
+
+[Guids]
+  gEfiEventExitBootServicesGuid                 ## CONSUMES
+
+[Depex]
+  gEfiCpuArchProtocolGuid

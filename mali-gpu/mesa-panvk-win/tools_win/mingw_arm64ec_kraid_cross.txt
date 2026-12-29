@@ -1,0 +1,24 @@
+[binaries]
+c = 'D:/llvm-mingw/bin/arm64ec-w64-mingw32-clang.exe'
+cpp = 'D:/llvm-mingw/bin/arm64ec-w64-mingw32-clang++.exe'
+ar = 'D:/llvm-mingw/bin/arm64ec-w64-mingw32-ar.exe'
+strip = 'D:/llvm-mingw/bin/arm64ec-w64-mingw32-strip.exe'
+windres = 'D:/llvm-mingw/bin/arm64ec-w64-mingw32-windres.exe'
+rust = ['rustc', '--target=arm64ec-pc-windows-msvc']
+pkg-config = 'false'
+
+[built-in options]
+c_args = ['-D_WIN32_WINNT=0x0A00', '-DWINVER=0x0A00', '-fms-extensions']
+cpp_args = ['-D_WIN32_WINNT=0x0A00', '-DWINVER=0x0A00', '-fms-extensions']
+rust_args = ['-C', 'panic=abort']
+c_link_args = ['-static-libgcc', '-Wl,-Bstatic', '-lwinpthread', '-Wl,-Bdynamic', '-lntdll', '-luserenv', '-lws2_32', '-lsynchronization']
+cpp_link_args = ['-static-libgcc', '-static-libstdc++', '-Wl,-Bstatic', '-lwinpthread', '-Wl,-Bdynamic', '-lntdll', '-luserenv', '-lws2_32', '-lsynchronization']
+
+[properties]
+bindgen_clang_arguments = ['--target=arm64ec-w64-mingw32', '-isystem', 'D:/llvm-mingw/lib/clang/23/include', '-isystem', 'D:/llvm-mingw/include']
+
+[host_machine]
+system = 'windows'
+cpu_family = 'aarch64'
+cpu = 'arm64ec'
+endian = 'little'

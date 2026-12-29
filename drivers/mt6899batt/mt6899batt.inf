@@ -1,0 +1,55 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=Battery
+ClassGuid={72631e54-78a4-11d0-bcf7-00aa00b7b32a}
+Provider=%ProviderString%
+DriverVer=12/24/2026,1.2.2.0
+CatalogFile=mt6899batt.cat
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+mt6899batt.sys = 1,,
+
+[Manufacturer]
+%VendorName%=Standard,NTARM64
+
+[Standard.NTARM64]
+%Batt.DeviceDesc%=Batt_Install, ACPI\MEDT0020
+
+[Batt_Install.NT]
+CopyFiles=Drivers_Dir
+Include=battery.inf
+Needs=Battery_Inst
+
+[Drivers_Dir]
+mt6899batt.sys
+
+[Batt_Install.NT.Services]
+AddService = mt6899batt, %SPSVCINST_ASSOCSERVICE%, Batt_Service_Inst
+
+[Batt_Service_Inst]
+DisplayName    = %Batt.ServiceDesc%
+ServiceType    = 1               ; SERVICE_KERNEL_DRIVER
+StartType      = 3               ; SERVICE_DEMAND_START
+ErrorControl   = 1               ; SERVICE_ERROR_NORMAL
+ServiceBinary  = %12%\mt6899batt.sys
+
+[Batt_Install.NT.Wdf]
+KmdfService = mt6899batt, Batt_wdfsect
+
+[Batt_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ProviderString = "Project Silicium"
+VendorName = "Xiaomi / MediaTek"
+DiskName = "Project Silicium MT6899 Battery Driver Disk"
+Batt.DeviceDesc = "MediaTek MT6899 BQ28Z610 Control Method Battery"
+Batt.ServiceDesc = "MT6899 BQ28Z610 Battery Driver"

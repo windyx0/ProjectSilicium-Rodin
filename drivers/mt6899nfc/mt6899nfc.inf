@@ -1,0 +1,53 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=Proximity
+ClassGuid={5630831c-06c9-4856-b327-f5d32586e060}
+Provider=%ProviderString%
+DriverVer=12/01/2026,1.0.0.0
+CatalogFile=mt6899nfc.cat
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+mt6899nfc.sys = 1,,
+
+[Manufacturer]
+%VendorName%=Standard,NTARM64
+
+[Standard.NTARM64]
+%Nfc.DeviceDesc%=Nfc_Install, ACPI\MEDT00C0
+
+[Nfc_Install.NT]
+CopyFiles=Drivers_Dir
+
+[Drivers_Dir]
+mt6899nfc.sys
+
+[Nfc_Install.NT.Services]
+AddService = mt6899nfc, %SPSVCINST_ASSOCSERVICE%, Nfc_Service_Inst
+
+[Nfc_Service_Inst]
+DisplayName    = %Nfc.ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\mt6899nfc.sys
+
+[Nfc_Install.NT.Wdf]
+KmdfService = mt6899nfc, Nfc_wdfsect
+
+[Nfc_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ProviderString = "Project Silicium"
+VendorName = "Xiaomi / MediaTek"
+DiskName = "Project Silicium MT6899 NFC Driver Disk"
+Nfc.DeviceDesc = "NXP NCI NFC Controller (MT6899 I2C3)"
+Nfc.ServiceDesc = "MT6899 NXP NCI NFC Driver"

@@ -1,0 +1,59 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=HIDClass
+ClassGuid={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider=%ProviderString%
+DriverVer=12/01/2026,1.0.0.0
+CatalogFile=mt6899haptic.cat
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+mt6899haptic.sys = 1,,
+
+[Manufacturer]
+%VendorName%=Standard,NTARM64
+
+[Standard.NTARM64]
+%Haptic.DeviceDesc%=Haptic_Install, ACPI\MEDT0080
+
+[Haptic_Install.NT]
+CopyFiles=Drivers_Dir
+
+[Haptic_Install.NT.HW]
+AddReg=Haptic_AddReg
+
+[Haptic_AddReg]
+HKR,,"LowerFilters",0x00010008,"vhf"
+
+[Drivers_Dir]
+mt6899haptic.sys
+
+[Haptic_Install.NT.Services]
+AddService = mt6899haptic, %SPSVCINST_ASSOCSERVICE%, Haptic_Service_Inst
+
+[Haptic_Service_Inst]
+DisplayName    = %Haptic.ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\mt6899haptic.sys
+
+[Haptic_Install.NT.Wdf]
+KmdfService = mt6899haptic, Haptic_wdfsect
+
+[Haptic_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ProviderString = "Project Silicium"
+VendorName = "Xiaomi / MediaTek"
+DiskName = "Project Silicium MT6899 Haptics Driver Disk"
+Haptic.DeviceDesc = "Awinic AW86927 Linear Haptics Controller"
+Haptic.ServiceDesc = "MT6899 Haptics HID Driver"

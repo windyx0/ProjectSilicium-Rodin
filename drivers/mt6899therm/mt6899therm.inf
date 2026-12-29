@@ -1,0 +1,53 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=System
+ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider=%ProviderString%
+DriverVer=12/24/2026,1.2.3.0
+CatalogFile=mt6899therm.cat
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+mt6899therm.sys = 1,,
+
+[Manufacturer]
+%VendorName%=Standard,NTARM64
+
+[Standard.NTARM64]
+%Therm.DeviceDesc%=Therm_Install, ACPI\MEDT0050
+
+[Therm_Install.NT]
+CopyFiles=Drivers_Dir
+
+[Drivers_Dir]
+mt6899therm.sys
+
+[Therm_Install.NT.Services]
+AddService = mt6899therm, %SPSVCINST_ASSOCSERVICE%, Therm_Service_Inst
+
+[Therm_Service_Inst]
+DisplayName    = %Therm.ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\mt6899therm.sys
+
+[Therm_Install.NT.Wdf]
+KmdfService = mt6899therm, Therm_wdfsect
+
+[Therm_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ProviderString = "Project Silicium"
+VendorName = "Xiaomi / MediaTek"
+DiskName = "Project Silicium MT6899 Thermal Driver Disk"
+Therm.DeviceDesc = "MediaTek MT6899 LVTS SoC Thermal Sensor"
+Therm.ServiceDesc = "MT6899 LVTS Thermal Sensor Driver"

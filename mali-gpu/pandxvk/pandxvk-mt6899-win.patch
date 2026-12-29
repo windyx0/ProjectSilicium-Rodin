@@ -1,0 +1,251 @@
+diff --git a/build-win32.txt b/build-win32.txt
+index 40e9d47..54bb033 100644
+--- a/build-win32.txt
++++ b/build-win32.txt
+@@ -1,15 +1,15 @@
+ [binaries]
+-c = 'i686-w64-mingw32-gcc'
+-cpp = 'i686-w64-mingw32-g++'
+-ar = 'i686-w64-mingw32-ar'
+-strip = 'i686-w64-mingw32-strip'
+-windres = 'i686-w64-mingw32-windres'
+-
+-[properties]
+-needs_exe_wrapper = true
++c = 'D:/llvm-mingw/bin/i686-w64-mingw32-clang.exe'
++cpp = 'D:/llvm-mingw/bin/i686-w64-mingw32-clang++.exe'
++ar = 'D:/llvm-mingw/bin/i686-w64-mingw32-ar.exe'
++strip = 'D:/llvm-mingw/bin/i686-w64-mingw32-strip.exe'
++windres = 'D:/llvm-mingw/bin/i686-w64-mingw32-windres.exe'
++widl = 'D:/llvm-mingw/bin/i686-w64-mingw32-widl.exe'
++glslangValidator = 'D:/panDXVK/tools/glslangValidator.bat'
++pkg-config = 'false'
+ 
+ [host_machine]
+ system = 'windows'
+ cpu_family = 'x86'
+-cpu = 'x86'
++cpu = 'i686'
+ endian = 'little'
+diff --git a/meson.build b/meson.build
+index 76b1dcc..f1f42b0 100644
+--- a/meson.build
++++ b/meson.build
+@@ -9,9 +9,6 @@ cc = meson.get_compiler('c')
+ dxvk_is_msvc = cpp.get_argument_syntax() == 'msvc'
+ 
+ compiler_args = [
+-  '-msse',
+-  '-msse2',
+-  '-mfpmath=sse',
+   '-Wimplicit-fallthrough',
+   # gcc
+   '-Wno-missing-field-initializers',
+@@ -26,6 +23,14 @@ compiler_args = [
+   '-Wno-missing-braces',
+ ]
+ 
++if cpu_family == 'x86' or (cpu_family == 'x86_64' and target_machine.cpu() != 'arm64ec')
++  compiler_args += [
++    '-msse',
++    '-msse2',
++    '-mfpmath=sse',
++  ]
++endif
++
+ link_args = []
+ 
+ if get_option('build_id')
+diff --git a/src/d3d11/d3d11_context_imm.cpp b/src/d3d11/d3d11_context_imm.cpp
+index 431a445..890934d 100644
+--- a/src/d3d11/d3d11_context_imm.cpp
++++ b/src/d3d11/d3d11_context_imm.cpp
+@@ -6,8 +6,8 @@
+ 
+ #include "../util/util_bc_to_astc.h"
+ 
+-constexpr static uint32_t MinFlushIntervalUs = 750;
+-constexpr static uint32_t IncFlushIntervalUs = 250;
++#include <cstdlib>
++
+ constexpr static uint32_t MaxPendingSubmits  = 6;
+ 
+ namespace dxvk {
+@@ -37,6 +37,21 @@ namespace dxvk {
+       ctx->setBarrierControl(barrierControl);
+     });
+ 
++    if (m_device->perfHints().preferCachedMemory) {
++      m_minFlushIntervalUs = 6000u;
++      m_incFlushIntervalUs = 3000u;
++    }
++
++    std::string flushEnv = env::getEnvVar("PANDXVK_FLUSH_INTERVAL_US");
++    if (!flushEnv.empty()) {
++      char* endPtr = nullptr;
++      unsigned long val = std::strtoul(flushEnv.c_str(), &endPtr, 10);
++      if (endPtr != flushEnv.c_str() && *endPtr == '\0' && val <= 50000ul) {
++        m_minFlushIntervalUs = static_cast<uint32_t>(val);
++        m_incFlushIntervalUs = static_cast<uint32_t>(val / 2ul);
++      }
++    }
++
+     if (pParent->GetOptions()->enableContextLock)
+       m_multithread.SetMultithreadProtected(TRUE);
+ 
+@@ -872,8 +887,8 @@ namespace dxvk {
+     if (StrongHint || pending <= MaxPendingSubmits) {
+       auto now = dxvk::high_resolution_clock::now();
+ 
+-      uint32_t delay = MinFlushIntervalUs
+-                     + IncFlushIntervalUs * pending;
++      uint32_t delay = m_minFlushIntervalUs
++                     + m_incFlushIntervalUs * pending;
+ 
+       // Prevent flushing too often in short intervals.
+       if (now - m_lastFlush >= std::chrono::microseconds(delay))
+diff --git a/src/d3d11/d3d11_context_imm.h b/src/d3d11/d3d11_context_imm.h
+index 17ca3bf..4dbc774 100644
+--- a/src/d3d11/d3d11_context_imm.h
++++ b/src/d3d11/d3d11_context_imm.h
+@@ -126,6 +126,8 @@ namespace dxvk {
+     uint32_t                m_mappedImageCount = 0u;
+ 
+     VkDeviceSize            m_maxImplicitDiscardSize = 0ull;
++    uint32_t                m_minFlushIntervalUs = 750u;
++    uint32_t                m_incFlushIntervalUs = 250u;
+ 
+     dxvk::high_resolution_clock::time_point m_lastFlush
+       = dxvk::high_resolution_clock::now();
+diff --git a/src/d3d11/d3d11_device.cpp b/src/d3d11/d3d11_device.cpp
+index e288bd7..7ea4594 100644
+--- a/src/d3d11/d3d11_device.cpp
++++ b/src/d3d11/d3d11_device.cpp
+@@ -24,6 +24,7 @@
+ #include "d3d11_texture.h"
+ #include "d3d11_video.h"
+ 
++#include "../util/util_bc_to_astc.h"
+ #include "../util/util_shared_res.h"
+ 
+ namespace dxvk {
+@@ -1963,7 +1964,9 @@ namespace dxvk {
+     DxvkDeviceFeatures enabled   = {};
+ 
+     enabled.core.features.geometryShader                          = supported.core.features.geometryShader;
+-    enabled.core.features.robustBufferAccess                      = supported.core.features.robustBufferAccess;
++    const std::string noRobustEnv = env::getEnvVar("PANDXVK_NO_ROBUST_BUF");
++    const bool disableRobustBuf = (noRobustEnv != "0");
++    enabled.core.features.robustBufferAccess                      = disableRobustBuf ? VK_FALSE : supported.core.features.robustBufferAccess;
+     enabled.core.features.shaderStorageImageWriteWithoutFormat    = supported.core.features.shaderStorageImageWriteWithoutFormat;
+     enabled.core.features.depthBounds                             = supported.core.features.depthBounds;
+ 
+@@ -1973,7 +1976,7 @@ namespace dxvk {
+ 
+     enabled.extMemoryPriority.memoryPriority                      = supported.extMemoryPriority.memoryPriority;
+ 
+-    enabled.extRobustness2.robustBufferAccess2                    = supported.extRobustness2.robustBufferAccess2;
++    enabled.extRobustness2.robustBufferAccess2                    = disableRobustBuf ? VK_FALSE : supported.extRobustness2.robustBufferAccess2;
+     enabled.extRobustness2.robustImageAccess2                     = supported.extRobustness2.robustImageAccess2;
+     enabled.extRobustness2.nullDescriptor                         = supported.extRobustness2.nullDescriptor;
+ 
+@@ -2084,7 +2087,13 @@ namespace dxvk {
+ 
+ 
+   HRESULT D3D11Device::GetFormatSupportFlags(DXGI_FORMAT Format, UINT* pFlags1, UINT* pFlags2) const {
+-    const DXGI_VK_FORMAT_INFO fmtMapping = LookupFormat(Format, DXGI_VK_FORMAT_MODE_ANY);
++    DXGI_VK_FORMAT_INFO fmtMapping = LookupFormat(Format, DXGI_VK_FORMAT_MODE_ANY);
++
++    if (m_dxvkAdapter->isPanVkTranscode() && util::isBcFormat(Format)) {
++      VkFormat astcFormat = util::bcToAstcFormat(Format);
++      if (astcFormat != VK_FORMAT_UNDEFINED)
++        fmtMapping.Format = astcFormat;
++    }
+ 
+     // Reset output flags preemptively
+     if (pFlags1 != nullptr) *pFlags1 = 0;
+diff --git a/src/d3d11/d3d11_texture.cpp b/src/d3d11/d3d11_texture.cpp
+index 83a6db4..9b51cc0 100644
+--- a/src/d3d11/d3d11_texture.cpp
++++ b/src/d3d11/d3d11_texture.cpp
+@@ -43,9 +43,22 @@ namespace dxvk {
+             m_desc.Width, "x", m_desc.Height, " ",
+             "DXGI_FORMAT=", m_desc.Format, " → ASTC_4x4"));
+         }
++        DXGI_VK_FORMAT_FAMILY astcFamily = { };
++        for (uint32_t i = 0; i < formatFamily.FormatCount; i++) {
++          VkFormat f = util::bcToAstcFormat(formatFamily.Formats[i]);
++          if (f != VK_FORMAT_UNDEFINED) {
++            bool dup = false;
++            for (uint32_t j = 0; j < astcFamily.FormatCount; j++) {
++              if (astcFamily.Formats[j] == f) { dup = true; break; }
++            }
++            if (!dup)
++              astcFamily.Add(f);
++          }
++        }
++        if (astcFamily.FormatCount == 0)
++          astcFamily.Add(astcFormat);
+         formatInfo.Format = astcFormat;
+-        formatFamily.FormatCount = 1;
+-        formatFamily.Formats[0] = astcFormat;
++        formatFamily      = astcFamily;
+         // panDXVK: m_transcodedFormat is intentionally NOT set here.
+         // The remap only takes effect once we know the texture will own a
+         // real VkImage (map mode != STAGING). Staging resources stay pure
+@@ -422,6 +435,29 @@ namespace dxvk {
+     DXGI_VK_FORMAT_INFO viewFormat = m_device->LookupFormat(Format,        formatMode);
+     DXGI_VK_FORMAT_INFO baseFormat = m_device->LookupFormat(m_desc.Format, formatMode);
+ 
++    // panDXVK: Remap BC->ASTC view & base formats for transcoded textures while
++    // preserving original DXGI BC format-family compatibility.
++    if (m_transcodedFormat != VK_FORMAT_UNDEFINED) {
++      if (!util::isBcFormat(Format))
++        return false;
++
++      DXGI_VK_FORMAT_FAMILY origFamily = m_device->LookupFamily(m_desc.Format, formatMode);
++      bool familyMatch = (viewFormat.Format == baseFormat.Format);
++      for (uint32_t i = 0; !familyMatch && i < origFamily.FormatCount; i++) {
++        if (origFamily.Formats[i] == viewFormat.Format)
++          familyMatch = true;
++      }
++      if (!familyMatch)
++        return false;
++
++      VkFormat astcView = util::bcToAstcFormat(Format);
++      if (astcView == VK_FORMAT_UNDEFINED)
++        return false;
++
++      viewFormat.Format = astcView;
++      baseFormat.Format = m_transcodedFormat;
++    }
++
+     // Check whether the plane index is valid for the given format
+     uint32_t planeCount = GetPlaneCount();
+ 
+diff --git a/src/util/config/config.cpp b/src/util/config/config.cpp
+index efa2695..410ca76 100644
+--- a/src/util/config/config.cpp
++++ b/src/util/config/config.cpp
+@@ -1,3 +1,4 @@
++#include <algorithm>
+ #include <array>
+ #include <fstream>
+ #include <sstream>
+diff --git a/src/util/log/log.cpp b/src/util/log/log.cpp
+index f906fb4..94674f5 100644
+--- a/src/util/log/log.cpp
++++ b/src/util/log/log.cpp
+@@ -87,8 +87,11 @@ namespace dxvk {
+ #endif
+         }
+ 
+-        if (m_fileStream)
++        if (m_fileStream) {
+           m_fileStream << adjusted;
++          if (level >= LogLevel::Warn)
++            m_fileStream.flush();
++        }
+       }
+     }
+   }

@@ -1,0 +1,54 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=UCM
+ClassGuid={e6f1aa1c-7f3b-4473-b2e8-c97d8ac71d53}
+Provider=%ProviderString%
+DriverVer=12/24/2026,1.2.0.0
+CatalogFile=mt6899chg.cat
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+mt6899chg.sys = 1,,
+
+[Manufacturer]
+%VendorName%=Standard,NTARM64
+
+[Standard.NTARM64]
+%Chg.DeviceDesc%=Chg_Install, ACPI\MEDT0090
+
+[Chg_Install.NT]
+CopyFiles=Drivers_Dir
+FeatureScore=80
+
+[Drivers_Dir]
+mt6899chg.sys
+
+[Chg_Install.NT.Services]
+AddService = mt6899chg, %SPSVCINST_ASSOCSERVICE%, Chg_Service_Inst
+
+[Chg_Service_Inst]
+DisplayName    = %Chg.ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\mt6899chg.sys
+
+[Chg_Install.NT.Wdf]
+KmdfService = mt6899chg, Chg_wdfsect
+
+[Chg_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ProviderString = "Project Silicium"
+VendorName = "Xiaomi / MediaTek"
+DiskName = "Project Silicium MT6899 USB-C PD / Charger Driver Disk"
+Chg.DeviceDesc = "MediaTek MT6375 / SC8581 USB-C PD & Fast Charger (UCSI)"
+Chg.ServiceDesc = "MT6899 UCSI USB-C PD & Charger Driver"

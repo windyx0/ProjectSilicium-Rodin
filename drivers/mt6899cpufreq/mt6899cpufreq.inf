@@ -1,0 +1,53 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=System
+ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider=%ProviderString%
+DriverVer=12/24/2026,1.2.3.0
+CatalogFile=mt6899cpufreq.cat
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+mt6899cpufreq.sys = 1,,
+
+[Manufacturer]
+%VendorName%=Standard,NTARM64
+
+[Standard.NTARM64]
+%CpuFreq.DeviceDesc%=CpuFreq_Install, ACPI\MEDT00A0
+
+[CpuFreq_Install.NT]
+CopyFiles=Drivers_Dir
+
+[Drivers_Dir]
+mt6899cpufreq.sys
+
+[CpuFreq_Install.NT.Services]
+AddService = mt6899cpufreq, %SPSVCINST_ASSOCSERVICE%, CpuFreq_Service_Inst
+
+[CpuFreq_Service_Inst]
+DisplayName    = %CpuFreq.ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\mt6899cpufreq.sys
+
+[CpuFreq_Install.NT.Wdf]
+KmdfService = mt6899cpufreq, CpuFreq_wdfsect
+
+[CpuFreq_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ProviderString = "Project Silicium"
+VendorName = "Xiaomi / MediaTek"
+DiskName = "Project Silicium MT6899 CPUFreq Driver Disk"
+CpuFreq.DeviceDesc = "MediaTek MT6899 Hardware CPUFreq / Thermal Scaler"
+CpuFreq.ServiceDesc = "MT6899 CPUFreq HW Driver"

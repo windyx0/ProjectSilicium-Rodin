@@ -1,0 +1,55 @@
+# Secrets, signing certificates, and device-unique data
+*.pfx
+*.pvk
+*.key
+*.pem
+*.cer
+*.jks
+*.keystore
+local.properties
+*nvram*.bin
+mali_csffw.bin
+
+# Disk images, archives, and firmware dumps
+*.img
+*.wim
+*.iso
+*.zip
+*.7z
+*.gz
+*.tar
+*.wcp
+*.apk
+*.bin
+
+# Compiled binaries and build intermediates
+*.sys
+*.cat
+*.dll
+*.exe
+*.so
+*.a
+*.lib
+*.obj
+*.o
+*.pdb
+*.ilk
+*.tlog
+*.pyc
+*.class
+*.dex
+__pycache__/
+wsl_bin/
+[Bb]uild/
+[Oo]bj/
+[Dd]ist/
+.gradle/
+.vs/
+*.bak
+*_bak
+
+# Raw private device logs
+rodin-boot-*.txt
+console-ramoops*
+recovery_dmesg*
+*.log

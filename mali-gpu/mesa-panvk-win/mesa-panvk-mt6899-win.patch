@@ -1,0 +1,2554 @@
+diff --git a/meson.build b/meson.build
+index b786bb1..24211e4 100644
+--- a/meson.build
++++ b/meson.build
+@@ -298,8 +298,10 @@ if _vulkan_drivers.contains('auto')
+       error('Unknown architecture @0@. Please pass -Dvulkan-drivers to set driver options. Patches gladly accepted to fix this.'.format(
+             host_machine.cpu_family()))
+     endif
+-  elif ['darwin', 'windows', 'cygwin', 'haiku'].contains(host_machine.system())
+-    # No vulkan driver supports windows or macOS currently
++  elif ['windows'].contains(host_machine.system())
++    _vulkan_drivers = []
++  elif ['darwin', 'cygwin', 'haiku'].contains(host_machine.system())
++    # No vulkan driver supports macOS currently
+     _vulkan_drivers = []
+   else
+     error('Unknown OS @0@. Please pass -Dvulkan-drivers to set driver options. Patches gladly accepted to fix this.'.format(
+@@ -844,6 +846,12 @@ if system_has_kms_drm
+       'amdgpu' : _libdrm_checks['amdgpu']['enabled'].to_string('enabled', 'disabled'),
+     },
+   )
++elif with_platform_windows and with_panfrost_vk
++  dep_libdrm = declare_dependency(
++    include_directories : include_directories('src/panfrost/win_compat'),
++    compile_args : ['-DHAVE_LIBDRM', '-D_CRT_SECURE_NO_WARNINGS'],
++  )
++  pre_args += ['-DPAN_ARCH_ONLY_12=1']
+ else
+   # We should prevent libdrm from being available when the target doesn't have it to avoid transitive
+   # dependencies (such as vk-runtime) linking to it
+@@ -2755,6 +2763,10 @@ endif
+ 
+ subdir('include')
+ subdir('bin')
++if with_platform_windows and with_panfrost_vk
++  subdir('src/panfrost/win_compat')
++  dep_libdrm = dep_win_panthor_drm
++endif
+ subdir('src')
+ 
+ meson.add_devenv(devenv)
+diff --git a/src/compiler/rust/rust_helpers.c b/src/compiler/rust/rust_helpers.c
+index 0cbc5e5..0a1644e 100644
+--- a/src/compiler/rust/rust_helpers.c
++++ b/src/compiler/rust/rust_helpers.c
+@@ -33,3 +33,16 @@ size_t compiler_rs_fwrite(const void *ptr,
+ {
+    return fwrite(ptr, size, nmemb, stream);
+ }
++
++#if defined(_WIN32) && defined(__arm64ec__) && defined(__MINGW32__)
++/* Rust's prebuilt arm64ec-pc-windows-msvc std rlib references MSVC's
++ * type_info::`vftable' even under -C panic=abort. Provide a zero stub
++ * so llvm-mingw ld.lld can link Rust staticlibs into ARM64EC DLLs. */
++__asm__(
++    ".section .rdata,\"dr\"\n"
++    ".globl \"??_7type_info@@6B@\"\n"
++    ".balign 8\n"
++    "\"??_7type_info@@6B@\":\n"
++    ".quad 0\n"
++);
++#endif
+diff --git a/src/gallium/frontends/wgl/stw_device.c b/src/gallium/frontends/wgl/stw_device.c
+index dae1f8d..8500911 100644
+--- a/src/gallium/frontends/wgl/stw_device.c
++++ b/src/gallium/frontends/wgl/stw_device.c
+@@ -136,6 +136,9 @@ init_options()
+    u_driconf_fill_st_options(&stw_dev->st_options, &stw_dev->option_cache);
+ 
+    stw_dev->swap_interval = driQueryOptioni(&stw_dev->option_cache, "wgl_swap_interval");
++   const char *env_si = getenv("WGL_SWAP_INTERVAL");
++   if (env_si && env_si[0] != '\0')
++      stw_dev->swap_interval = atoi(env_si);
+ }
+ 
+ char *
+diff --git a/src/gallium/frontends/wgl/stw_framebuffer.c b/src/gallium/frontends/wgl/stw_framebuffer.c
+index db5fa09..4b81c71 100644
+--- a/src/gallium/frontends/wgl/stw_framebuffer.c
++++ b/src/gallium/frontends/wgl/stw_framebuffer.c
+@@ -773,7 +773,7 @@ stw_framebuffer_swap_locked(HDC hdc, struct stw_framebuffer *fb)
+    }
+ 
+    int interval = fb->swap_interval == -1 ? stw_dev->swap_interval : fb->swap_interval;
+-   if (interval != 0 && !fb->winsys_framebuffer) {
++   if (interval != 0 && !fb->winsys_framebuffer && !stw_dev->zink) {
+       wait_swap_interval(fb, interval);
+    }
+ 
+diff --git a/src/panfrost/clc/pan_compile.c b/src/panfrost/clc/pan_compile.c
+index c103700..877966b 100644
+--- a/src/panfrost/clc/pan_compile.c
++++ b/src/panfrost/clc/pan_compile.c
+@@ -21,15 +21,17 @@
+ 
+ #include <fcntl.h>
+ #include <inttypes.h>
++#ifndef _WIN32
+ #include <libgen.h>
++#include <unistd.h>
++#include <sys/mman.h>
++#endif
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+-#include <unistd.h>
+ #include "util/macros.h"
+ #include "util/u_dynarray.h"
+ #include "util/u_printf.h"
+-#include <sys/mman.h>
+ 
+ static const struct spirv_to_nir_options spirv_options = {
+    .environment = NIR_SPIRV_OPENCL,
+@@ -288,6 +290,29 @@ main(int argc, const char **argv)
+       goto err_out;
+    }
+ 
++#ifdef _WIN32
++   FILE *spv_fp = fopen(input_spirv_path, "rb");
++   if (!spv_fp) {
++      fprintf(stderr, "Failed to open %s\n", input_spirv_path);
++      goto input_spirv_open_failed;
++   }
++   fseek(spv_fp, 0, SEEK_END);
++   long spirv_len = ftell(spv_fp);
++   fseek(spv_fp, 0, SEEK_SET);
++   if (spirv_len <= 0) {
++      fprintf(stderr, "Failed to get size of %s\n", input_spirv_path);
++      fclose(spv_fp);
++      goto input_spirv_open_failed;
++   }
++   void *spirv_buf = ralloc_size(mem_ctx, (size_t)spirv_len);
++   if (!spirv_buf || fread(spirv_buf, 1, (size_t)spirv_len, spv_fp) != (size_t)spirv_len) {
++      fprintf(stderr, "Failed to read %s\n", input_spirv_path);
++      fclose(spv_fp);
++      goto input_spirv_open_failed;
++   }
++   fclose(spv_fp);
++   const void *spirv_map = spirv_buf;
++#else
+    int fd = open(input_spirv_path, O_RDONLY);
+    if (fd < 0) {
+       fprintf(stderr, "Failed to open %s\n", input_spirv_path);
+@@ -310,6 +335,7 @@ main(int argc, const char **argv)
+               strerror(errno));
+       goto input_spirv_open_failed;
+    }
++#endif
+ 
+    FILE *fp_h = fopen(output_h_path, "w");
+    if (fp_h == NULL) {
+@@ -326,11 +352,20 @@ main(int argc, const char **argv)
+    glsl_type_singleton_init_or_ref();
+    u_printf_singleton_init_or_ref();
+ 
++#ifdef _WIN32
++   const char *output_h_file_name = strrchr(output_h_path, '/');
++   const char *output_h_bs = strrchr(output_h_path, '\\');
++   if (output_h_bs && (!output_h_file_name || output_h_bs > output_h_file_name))
++      output_h_file_name = output_h_bs;
++   output_h_file_name = output_h_file_name ? output_h_file_name + 1 : output_h_path;
++   nir_precomp_print_header(fp_c, fp_h, "Collabora Ltd", output_h_file_name);
++#else
+    /* POSIX basename can modify the content of the path */
+    char *tmp_out_h_path = strdup(output_h_path);
+    const char *output_h_file_name = basename(tmp_out_h_path);
+    nir_precomp_print_header(fp_c, fp_h, "Collabora Ltd", output_h_file_name);
+    free(tmp_out_h_path);
++#endif
+ 
+    nir_shader *nir = compile(mem_ctx, spirv_map, spirv_len, target_arch);
+ 
+diff --git a/src/panfrost/compiler/bifrost/bi_opcodes.h.py b/src/panfrost/compiler/bifrost/bi_opcodes.h.py
+index 30cf720..2f8e960 100644
+--- a/src/panfrost/compiler/bifrost/bi_opcodes.h.py
++++ b/src/panfrost/compiler/bifrost/bi_opcodes.h.py
+@@ -61,24 +61,24 @@ enum bi_size {
+ struct bi_op_props {
+         const char *name;
+ 
+-        enum bifrost_message_type message : 4;
+-        enum bi_size size : 3;
+-        enum bi_sr_count sr_count : 3;
+-        bool sr_read : 1;
+-        bool sr_write : 1;
+-        bool last : 1;
+-        bool branch : 1;
+-        bool table : 1;
+-        bool fma : 1;
+-        bool add : 1;
+-        bool is_float : 1;
++        unsigned message : 4;
++        unsigned size : 3;
++        unsigned sr_count : 3;
++        unsigned sr_read : 1;
++        unsigned sr_write : 1;
++        unsigned last : 1;
++        unsigned branch : 1;
++        unsigned table : 1;
++        unsigned fma : 1;
++        unsigned add : 1;
++        unsigned is_float : 1;
+ 
+         /* Supported propagable modifiers */
+-        bool clamp : 1;
+-        bool not_result : 1;
++        unsigned clamp : 1;
++        unsigned not_result : 1;
+         unsigned abs : 3;
+         unsigned neg : 3;
+-        bool not_mod : 1;
++        unsigned not_mod : 1;
+ };
+ 
+ /* Generated in bi_opcodes.c.py */
+diff --git a/src/panfrost/compiler/bifrost/bifrost.h b/src/panfrost/compiler/bifrost/bifrost.h
+index 9f98d11..3a7cc34 100644
+--- a/src/panfrost/compiler/bifrost/bifrost.h
++++ b/src/panfrost/compiler/bifrost/bifrost.h
+@@ -103,7 +103,7 @@ struct bifrost_header {
+    unsigned zero1 : 5;
+ 
+    /* Flush-to-zero mode, leave zero for GL */
+-   enum bifrost_ftz flush_to_zero : 2;
++   unsigned flush_to_zero : 2;
+ 
+    /* Convert any infinite result of any floating-point operation to the
+     * biggest representable number */
+@@ -113,11 +113,11 @@ struct bifrost_header {
+    unsigned suppress_nan : 1;
+ 
+    /* Floating-point excception handling mode */
+-   enum bifrost_exceptions float_exceptions : 2;
++   unsigned float_exceptions : 2;
+ 
+    /* Enum describing the flow control, which matters for handling
+     * divergence and reconvergence efficiently */
+-   enum bifrost_flow flow_control : 3;
++   unsigned flow_control : 3;
+ 
+    /* Reserved */
+    unsigned zero2 : 1;
+@@ -143,8 +143,8 @@ struct bifrost_header {
+    unsigned dependency_wait : 8;
+    unsigned dependency_slot : 3;
+ 
+-   enum bifrost_message_type message_type      : 5;
+-   enum bifrost_message_type next_message_type : 5;
++   unsigned message_type      : 5;
++   unsigned next_message_type : 5;
+ } __attribute__((packed));
+ 
+ enum bifrost_packed_src {
+@@ -493,22 +493,22 @@ struct bifrost_texture_operation {
+           */
+          unsigned sampler_index_or_mode : 4;
+          unsigned index                 : 7;
+-         bool immediate_indices         : 1;
+-         enum bifrost_tex_op op         : 3;
++         unsigned immediate_indices     : 1;
++         unsigned op                    : 3;
+ 
+          /* If set for TEX/FETCH, loads texel offsets and multisample index from
+           * a staging register containing offset_x:offset_y:offset_z:ms_index
+           * packed 8:8:8:8. Offsets must be in [-31, +31]. If set for
+           * GRDESC(_DER), disable LOD bias. */
+-         bool offset_or_bias_disable : 1;
++         unsigned offset_or_bias_disable : 1;
+ 
+          /* If set for TEX/FETCH, loads fp32 shadow comparison value from a
+           * staging register. Implies fetch_component = gather4_r. If set for
+           * GRDESC(_DER), disables LOD clamping. */
+-         bool shadow_or_clamp_disable : 1;
++         unsigned shadow_or_clamp_disable : 1;
+ 
+          /* If set, loads an uint32 array index from a staging register. */
+-         bool array : 1;
++         unsigned array : 1;
+ 
+          /* Texture dimension, or 0 for a cubemap */
+          unsigned dimension : 2;
+@@ -521,7 +521,7 @@ struct bifrost_texture_operation {
+          unsigned zero : 1;
+ 
+          /* Register format for the result */
+-         enum bifrost_texture_format_full format : 4;
++         unsigned format : 4;
+ 
+          /* Write mask for the result */
+          unsigned mask : 4;
+@@ -546,11 +546,11 @@ struct bifrost_dual_texture_operation {
+    unsigned secondary_register : 6;
+ 
+    /* Format/mask for each texture */
+-   enum bifrost_texture_format secondary_format : 3;
+-   unsigned secondary_mask                      : 4;
++   unsigned secondary_format : 3;
++   unsigned secondary_mask   : 4;
+ 
+-   enum bifrost_texture_format primary_format : 3;
+-   unsigned primary_mask                      : 4;
++   unsigned primary_format : 3;
++   unsigned primary_mask   : 4;
+ } __attribute__((packed));
+ 
+ static inline uint32_t
+diff --git a/src/panfrost/compiler/bifrost/bifrost_compile.h b/src/panfrost/compiler/bifrost/bifrost_compile.h
+index eecb06d..4e2dad9 100644
+--- a/src/panfrost/compiler/bifrost/bifrost_compile.h
++++ b/src/panfrost/compiler/bifrost/bifrost_compile.h
+@@ -141,7 +141,7 @@ bool valhall_can_merge_workgroups(nir_shader *nir);
+       .has_cs_global_id = true,                                                \
+       .lower_cs_local_index_to_id = true,                                      \
+       .lower_device_index_to_zero = true,                                      \
+-      .max_unroll_iterations = 32,                                             \
++      .max_unroll_iterations = ((arch) >= 11 ? 8 : 32),                        \
+       .max_samples = 16,                                                       \
+       .force_indirect_unrolling =                                              \
+          (nir_var_shader_in | nir_var_shader_out | nir_var_function_temp),     \
+diff --git a/src/panfrost/compiler/bifrost/bifrost_nir.c b/src/panfrost/compiler/bifrost/bifrost_nir.c
+index db47d63..47674a8 100644
+--- a/src/panfrost/compiler/bifrost/bifrost_nir.c
++++ b/src/panfrost/compiler/bifrost/bifrost_nir.c
+@@ -297,7 +297,15 @@ bi_optimize_loop(nir_shader *nir, unsigned arch, bool allow_copies)
+             nir_opt_if_optimize_phi_true_false | nir_opt_if_avoid_64bit_phis);
+ 
+       NIR_PASS(progress, nir, nir_opt_phi_to_bool);
+-      NIR_PASS(progress, nir, nir_opt_loop_unroll);
++      {
++         static int panvk_allow_unroll = -1;
++         if (panvk_allow_unroll < 0) {
++            const char *e = getenv("PANVK_MAX_UNROLL");
++            panvk_allow_unroll = (e && e[0] == '0' && e[1] == '\0') ? 0 : 1;
++         }
++         if (panvk_allow_unroll)
++            NIR_PASS(progress, nir, nir_opt_loop_unroll);
++      }
+       NIR_PASS(progress, nir, nir_opt_remove_phis);
+       NIR_PASS(progress, nir, nir_opt_undef);
+    } while (progress);
+@@ -1293,6 +1301,19 @@ idvs_variant_suffix(enum bi_idvs_mode idvs)
+    }
+ }
+ 
++#ifdef _WIN32
++#include <direct.h>
++#ifndef mkdir
++#define mkdir(p, m) _mkdir(p)
++#endif
++#ifndef S_ISDIR
++#define S_ISDIR(m) (((m) & _S_IFMT) == _S_IFDIR)
++#endif
++#ifndef PATH_MAX
++#define PATH_MAX 260
++#endif
++#endif
++
+ static void
+ bifrost_dump_shader(nir_shader *nir, unsigned arch,
+                     struct util_dynarray *binary, enum bi_idvs_mode idvs,
+diff --git a/src/panfrost/compiler/bifrost/compiler.h b/src/panfrost/compiler/bifrost/compiler.h
+index fc5919e..9e7bc86 100644
+--- a/src/panfrost/compiler/bifrost/compiler.h
++++ b/src/panfrost/compiler/bifrost/compiler.h
+@@ -296,27 +296,27 @@ typedef struct {
+    /* modifiers, should only be set if applicable for a given instruction.
+     * For *IDP.v4i8, abs plays the role of sign. For bitwise ops where
+     * applicable, neg plays the role of not */
+-   bool abs : 1;
+-   bool neg : 1;
++   unsigned abs : 1;
++   unsigned neg : 1;
+ 
+    /* The last use of a value, should be purged from the register cache.
+     * Set by liveness analysis. */
+-   bool discard : 1;
++   unsigned discard : 1;
+ 
+    /* For a source, the swizzle. For a destination, acts a bit like a
+     * write mask. Identity for the full 32-bit, H00 for only caring about
+     * the lower half, other values unused. */
+-   enum bi_swizzle swizzle : 5;
+-   uint32_t offset         : 3;
+-   enum bi_index_type type : 3;
++   unsigned swizzle : 5;
++   unsigned offset  : 3;
++   unsigned type    : 3;
+ 
+    /* Last use of an SSA value; similar to discard, but applies to the
+     * SSA analysis and does not have any HW restrictions (discard gets
+     * sent to the hardware eventually. */
+-   bool kill_ssa : 1;
++   unsigned kill_ssa : 1;
+ 
+    /* Register class */
+-   bool memory : 1;
++   unsigned memory : 1;
+ 
+    /* Must be zeroed so we can hash the whole 64-bits at a time */
+    unsigned padding : (32 - 16);
+diff --git a/src/panfrost/compiler/bifrost/valhall/valhall.h b/src/panfrost/compiler/bifrost/valhall/valhall.h
+index 522832c..651c921 100644
+--- a/src/panfrost/compiler/bifrost/valhall/valhall.h
++++ b/src/panfrost/compiler/bifrost/valhall/valhall.h
+@@ -54,38 +54,38 @@ enum va_unit {
+ };
+ 
+ struct va_src_info {
+-   bool absneg       : 1;
+-   bool swizzle      : 1;
+-   bool notted       : 1;
+-   bool lane         : 1;
+-   bool lanes        : 1;
+-   bool halfswizzle  : 1;
+-   bool widen        : 1;
+-   bool combine      : 1;
+-   enum va_size size : 2;
++   unsigned absneg      : 1;
++   unsigned swizzle     : 1;
++   unsigned notted      : 1;
++   unsigned lane        : 1;
++   unsigned lanes       : 1;
++   unsigned halfswizzle : 1;
++   unsigned widen       : 1;
++   unsigned combine     : 1;
++   unsigned size        : 2;
+ } __attribute__((packed));
+ 
+ struct va_opcode_info {
+    uint64_t exact;
+    struct va_src_info srcs[4];
+-   uint8_t type_size         : 8;
+-   enum va_unit unit         : 3;
++   unsigned type_size        : 8;
++   unsigned unit             : 3;
+    unsigned nr_srcs          : 3;
+    unsigned nr_staging_srcs  : 2;
+    unsigned nr_staging_dests : 2;
+-   bool has_dest             : 1;
+-   bool is_signed            : 1;
+-   bool clamp                : 1;
+-   bool saturate             : 1;
+-   bool rhadd                : 1;
+-   bool round_mode           : 1;
+-   bool condition            : 1;
+-   bool result_type          : 1;
+-   bool vecsize              : 1;
+-   bool register_format      : 1;
+-   bool slot                 : 1;
+-   bool sr_count             : 1;
+-   bool sr_write_count       : 1;
++   unsigned has_dest         : 1;
++   unsigned is_signed        : 1;
++   unsigned clamp            : 1;
++   unsigned saturate         : 1;
++   unsigned rhadd            : 1;
++   unsigned round_mode       : 1;
++   unsigned condition        : 1;
++   unsigned result_type      : 1;
++   unsigned vecsize          : 1;
++   unsigned register_format  : 1;
++   unsigned slot             : 1;
++   unsigned sr_count         : 1;
++   unsigned sr_write_count   : 1;
+    unsigned sr_control       : 2;
+ };
+ 
+diff --git a/src/panfrost/compiler/kraid/decode.rs b/src/panfrost/compiler/kraid/decode.rs
+index ed334fc..af73216 100644
+--- a/src/panfrost/compiler/kraid/decode.rs
++++ b/src/panfrost/compiler/kraid/decode.rs
+@@ -390,15 +390,19 @@ impl Write for CFileWrapper {
+             return Ok(0);
+         }
+ 
+-        let size = buf.len().try_into().unwrap();
+         let nwritten = unsafe {
+-            fwrite(buf.as_ptr() as *const std::ffi::c_void, 1, size, self.0)
++            compiler::bindings::compiler_rs_fwrite(
++                buf.as_ptr() as *const std::ffi::c_void,
++                1,
++                buf.len(),
++                self.0 as *mut compiler::bindings::FILE,
++            )
+         };
+ 
+         if nwritten == 0 {
+             Err(std::io::Error::last_os_error())
+         } else {
+-            Ok(nwritten as usize)
++            Ok(nwritten)
+         }
+     }
+ 
+diff --git a/src/panfrost/compiler/kraid/meson.build b/src/panfrost/compiler/kraid/meson.build
+index 4b190a5..4dd66cb 100644
+--- a/src/panfrost/compiler/kraid/meson.build
++++ b/src/panfrost/compiler/kraid/meson.build
+@@ -110,7 +110,7 @@ _libkraid_proc_macros_rs = rust.proc_macro(
+ 
+ _libkraid_rust_args = [
+   panfrost_rust_args,
+-  '--cfg', 'kraid_isa_xml_path="' + meson.current_source_dir() / 'isa-v9-v14.xml"',
++  '--cfg', 'kraid_isa_xml_path="' + (meson.current_source_dir() / 'isa-v9-v14.xml').replace('\\', '/') + '"',
+   # Otherwise, rustc trips up on -pthread
+   '-Clink-arg=-Wno-unused-command-line-argument',
+ ]
+diff --git a/src/panfrost/compiler/kraid/nir.rs b/src/panfrost/compiler/kraid/nir.rs
+index bc34cc7..b2e5bba 100644
+--- a/src/panfrost/compiler/kraid/nir.rs
++++ b/src/panfrost/compiler/kraid/nir.rs
+@@ -1436,11 +1436,11 @@ impl<'a> ShaderFromNir<'a> {
+         let flags: pan_va_tex_flags =
+             unsafe { std::mem::transmute(tex.backend_flags) };
+         let skip = tex.skip_helpers() != 0;
+-        let wide_indices = flags.wide_indices();
+-        let array_enable = flags.array_enable();
+-        let texel_offset = flags.texel_offset();
+-        let compare_enable = flags.compare_enable();
+-        let projection_enable = flags.projection_enable();
++        let wide_indices = flags.wide_indices() != 0;
++        let array_enable = flags.array_enable() != 0;
++        let texel_offset = flags.texel_offset() != 0;
++        let compare_enable = flags.compare_enable() != 0;
++        let projection_enable = flags.projection_enable() != 0;
+         let sample_position = sample_position_from_pan(flags.var_sample_loc());
+ 
+         let sample = if (var_handle.is_some() || var_buf_offset.is_some())
+@@ -1472,7 +1472,7 @@ impl<'a> ShaderFromNir<'a> {
+             BI_VA_LOD_MODE_GRDESC => TexLodMode::GradientDesc,
+             _ => panic!("Unknown LOD mode: {}", flags.lod_mode()),
+         };
+-        let var_mem_type = if flags.var_buf_src_f16() {
++        let var_mem_type = if flags.var_buf_src_f16() != 0 {
+             DataType::F16
+         } else {
+             DataType::F32
+@@ -1748,10 +1748,10 @@ impl<'a> ShaderFromNir<'a> {
+                 }
+             }
+             nir_texop_gradient_pan => {
+-                let coord_mode = if flags.force_delta_enable() {
+-                    assert!(!flags.derivative_enable());
++                let coord_mode = if flags.force_delta_enable() != 0 {
++                    assert!(flags.derivative_enable() == 0);
+                     TexGradientCoordMode::ForceDelta
+-                } else if flags.derivative_enable() {
++                } else if flags.derivative_enable() != 0 {
+                     TexGradientCoordMode::Derivative
+                 } else {
+                     TexGradientCoordMode::Coords
+@@ -1770,8 +1770,8 @@ impl<'a> ShaderFromNir<'a> {
+                         projection_enable,
+                         write_mask: write_masks[0],
+                         wide_indices,
+-                        lod_bias_disable: flags.lod_bias_disable(),
+-                        lod_clamp_disable: flags.lod_clamp_disable(),
++                        lod_bias_disable: flags.lod_bias_disable() != 0,
++                        lod_clamp_disable: flags.lod_clamp_disable() != 0,
+                         tex_handle,
+                         var_buf_offset,
+                         sample,
+@@ -1788,8 +1788,8 @@ impl<'a> ShaderFromNir<'a> {
+                         projection_enable,
+                         write_mask: write_masks[0],
+                         wide_indices,
+-                        lod_bias_disable: flags.lod_bias_disable(),
+-                        lod_clamp_disable: flags.lod_clamp_disable(),
++                        lod_bias_disable: flags.lod_bias_disable() != 0,
++                        lod_clamp_disable: flags.lod_clamp_disable() != 0,
+                         tex_handle,
+                         var_handle,
+                         sample,
+@@ -1804,8 +1804,8 @@ impl<'a> ShaderFromNir<'a> {
+                         write_mask: write_masks[0],
+                         wide_indices,
+                         coord_mode,
+-                        lod_bias_disable: flags.lod_bias_disable(),
+-                        lod_clamp_disable: flags.lod_clamp_disable(),
++                        lod_bias_disable: flags.lod_bias_disable() != 0,
++                        lod_clamp_disable: flags.lod_clamp_disable() != 0,
+                         data: sr.into(),
+                         handle: tex_handle,
+                     });
+diff --git a/src/panfrost/compiler/midgard/midgard_compile.c b/src/panfrost/compiler/midgard/midgard_compile.c
+index 6c5642b..e650afb 100644
+--- a/src/panfrost/compiler/midgard/midgard_compile.c
++++ b/src/panfrost/compiler/midgard/midgard_compile.c
+@@ -4,7 +4,9 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#ifndef _WIN32
+ #include <err.h>
++#endif
+ #include <fcntl.h>
+ #include <stdint.h>
+ #include <stdio.h>
+diff --git a/src/panfrost/compiler/pan_compiler.h b/src/panfrost/compiler/pan_compiler.h
+index 58a02bb..e69ee47 100644
+--- a/src/panfrost/compiler/pan_compiler.h
++++ b/src/panfrost/compiler/pan_compiler.h
+@@ -239,14 +239,14 @@ enum pan_varying_section {
+ 
+ struct pan_varying_slot {
+    /* GLSL/SPIR-V location of the varying slot */
+-   gl_varying_slot location : 7;
++   unsigned location : 7;
+ 
+    /* Format of the varying slot in memory
+     * (really nir_alu_type, but the compiler screams at you if you don't lie) */
+    unsigned alu_type : 8;
+    unsigned ncomps : 3;
+ 
+-   enum pan_varying_section section : 2;
++   unsigned section : 2;
+ 
+    /* Offset of the varying slot in the specified section of the varying
+     * buffer.  For special VS outputs (see PAN_ATTRIB_VARYING_BITS), this is
+@@ -292,7 +292,9 @@ enum ENUM_PACKED pan_varying_knowledge {
+  * ignored by finding functions.
+  */
+ PRAGMA_DIAGNOSTIC_PUSH
++#ifndef _WIN32
+ PRAGMA_DIAGNOSTIC_ERROR(-Wpadded)
++#endif
+ struct pan_varying_layout {
+    uint8_t count;
+    enum pan_varying_knowledge known;
+diff --git a/src/panfrost/compiler/pan_nir.h b/src/panfrost/compiler/pan_nir.h
+index 3b059d5..9b45c10 100644
+--- a/src/panfrost/compiler/pan_nir.h
++++ b/src/panfrost/compiler/pan_nir.h
+@@ -242,8 +242,8 @@ bool pan_nir_lower_divergent_scratch(nir_shader *shader, unsigned arch);
+ PRAGMA_DIAGNOSTIC_PUSH
+ PRAGMA_DIAGNOSTIC_ERROR(-Wpadded)
+ struct pan_bi_tex_flags {
+-   bool skip : 1;
+-   bool explicit_lod : 1;
++   unsigned skip : 1;
++   unsigned explicit_lod : 1;
+    unsigned _pad : 14;
+    unsigned sampler_idx : 8;
+    unsigned texture_idx : 8;
+@@ -270,23 +270,23 @@ enum pan_bi_sample_loc {
+ PRAGMA_DIAGNOSTIC_PUSH
+ PRAGMA_DIAGNOSTIC_ERROR(-Wpadded)
+ struct pan_va_tex_flags {
+-   bool wide_indices : 1;
+-   bool array_enable : 1;
+-   bool texel_offset : 1;
+-   bool compare_enable : 1;
++   unsigned wide_indices : 1;
++   unsigned array_enable : 1;
++   unsigned texel_offset : 1;
++   unsigned compare_enable : 1;
+    unsigned lod_mode : 3;
+-   bool derivative_enable : 1;
+-   bool force_delta_enable : 1;
+-   bool lod_bias_disable : 1;
+-   bool lod_clamp_disable : 1;
++   unsigned derivative_enable : 1;
++   unsigned force_delta_enable : 1;
++   unsigned lod_bias_disable : 1;
++   unsigned lod_clamp_disable : 1;
+    /* For 1D, 2D and 3D textures, this makes the hardware read an extra q
+     * coordinate and divide the other coordinates by it. For cube maps, it
+     * instead makes the hardware build the cube map descriptor internally
+     * from the raw direction vector.
+     */
+-   bool projection_enable : 1;
+-   enum pan_bi_sample_loc var_sample_loc : 2;
+-   bool var_buf_src_f16 : 1;
++   unsigned projection_enable : 1;
++   unsigned var_sample_loc : 2;
++   unsigned var_buf_src_f16 : 1;
+    unsigned _pad : 17;
+ };
+ PRAGMA_DIAGNOSTIC_POP
+@@ -301,8 +301,8 @@ enum pan_bi_varying_name {
+ PRAGMA_DIAGNOSTIC_PUSH
+ PRAGMA_DIAGNOSTIC_ERROR(-Wpadded)
+ struct pan_bi_var_special_flags {
+-   enum pan_bi_varying_name name : 2;
+-   enum pan_bi_sample_loc sample_loc : 2;
++   unsigned name : 2;
++   unsigned sample_loc : 2;
+    unsigned _pad : 28;
+ };
+ PRAGMA_DIAGNOSTIC_POP
+diff --git a/src/panfrost/genxml/decode_common.c b/src/panfrost/genxml/decode_common.c
+index c44e9f4..f465be3 100644
+--- a/src/panfrost/genxml/decode_common.c
++++ b/src/panfrost/genxml/decode_common.c
+@@ -74,7 +74,9 @@ pandecode_find_mapped_gpu_mem_containing(struct pandecode_context *ctx,
+       pandecode_find_mapped_gpu_mem_containing_rw(ctx, addr);
+ 
+    if (mem && mem->addr && !mem->ro) {
++#ifndef _WIN32
+       mprotect(mem->addr, mem->length, PROT_READ);
++#endif
+       mem->ro = true;
+       util_dynarray_append(&ctx->ro_mappings, mem);
+    }
+@@ -357,6 +359,7 @@ pandecode_abort_on_fault(struct pandecode_context *ctx, uint64_t jc_gpu_va,
+    simple_mtx_lock(&ctx->lock);
+ 
+    switch (pan_arch(gpu_id)) {
++#ifndef PAN_ARCH_ONLY_12
+    case 4:
+       pandecode_abort_on_fault_v4(ctx, jc_gpu_va);
+       break;
+@@ -372,6 +375,7 @@ pandecode_abort_on_fault(struct pandecode_context *ctx, uint64_t jc_gpu_va,
+    case 9:
+       pandecode_abort_on_fault_v9(ctx, jc_gpu_va);
+       break;
++#endif
+    default:
+       UNREACHABLE("Unsupported architecture");
+    }
+@@ -385,6 +389,7 @@ pandecode_jc(struct pandecode_context *ctx, uint64_t jc_gpu_va, uint64_t gpu_id)
+    simple_mtx_lock(&ctx->lock);
+ 
+    switch (pan_arch(gpu_id)) {
++#ifndef PAN_ARCH_ONLY_12
+    case 4:
+       pandecode_jc_v4(ctx, jc_gpu_va, gpu_id);
+       break;
+@@ -400,6 +405,7 @@ pandecode_jc(struct pandecode_context *ctx, uint64_t jc_gpu_va, uint64_t gpu_id)
+    case 9:
+       pandecode_jc_v9(ctx, jc_gpu_va, gpu_id);
+       break;
++#endif
+    default:
+       UNREACHABLE("Unsupported architecture");
+    }
+@@ -414,15 +420,18 @@ pandecode_interpret_cs(struct pandecode_context *ctx, uint64_t queue_gpu_va,
+    simple_mtx_lock(&ctx->lock);
+ 
+    switch (pan_arch(gpu_id)) {
++#ifndef PAN_ARCH_ONLY_12
+    case 10:
+       pandecode_interpret_cs_v10(ctx, queue_gpu_va, size, gpu_id, regs);
+       break;
+    case 11:
+       pandecode_interpret_cs_v11(ctx, queue_gpu_va, size, gpu_id, regs);
+       break;
++#endif
+    case 12:
+       pandecode_interpret_cs_v12(ctx, queue_gpu_va, size, gpu_id, regs);
+       break;
++#ifndef PAN_ARCH_ONLY_12
+    case 13:
+       pandecode_interpret_cs_v13(ctx, queue_gpu_va, size, gpu_id, regs);
+       break;
+@@ -432,6 +441,7 @@ pandecode_interpret_cs(struct pandecode_context *ctx, uint64_t queue_gpu_va,
+    case 15:
+       pandecode_interpret_cs_v15(ctx, queue_gpu_va, size, gpu_id, regs);
+       break;
++#endif
+    default:
+       UNREACHABLE("Unsupported architecture");
+    }
+@@ -446,15 +456,18 @@ pandecode_cs_binary(struct pandecode_context *ctx, uint64_t bin_gpu_va,
+    simple_mtx_lock(&ctx->lock);
+ 
+    switch (pan_arch(gpu_id)) {
++#ifndef PAN_ARCH_ONLY_12
+    case 10:
+       pandecode_cs_binary_v10(ctx, bin_gpu_va, size);
+       break;
+    case 11:
+       pandecode_cs_binary_v11(ctx, bin_gpu_va, size);
+       break;
++#endif
+    case 12:
+       pandecode_cs_binary_v12(ctx, bin_gpu_va, size);
+       break;
++#ifndef PAN_ARCH_ONLY_12
+    case 13:
+       pandecode_cs_binary_v13(ctx, bin_gpu_va, size);
+       break;
+@@ -464,6 +477,7 @@ pandecode_cs_binary(struct pandecode_context *ctx, uint64_t bin_gpu_va,
+    case 15:
+       pandecode_cs_binary_v15(ctx, bin_gpu_va, size);
+       break;
++#endif
+    default:
+       UNREACHABLE("Unsupported architecture");
+    }
+@@ -478,15 +492,18 @@ pandecode_cs_trace(struct pandecode_context *ctx, uint64_t trace_gpu_va,
+    simple_mtx_lock(&ctx->lock);
+ 
+    switch (pan_arch(gpu_id)) {
++#ifndef PAN_ARCH_ONLY_12
+    case 10:
+       pandecode_cs_trace_v10(ctx, trace_gpu_va, size, gpu_id);
+       break;
+    case 11:
+       pandecode_cs_trace_v11(ctx, trace_gpu_va, size, gpu_id);
+       break;
++#endif
+    case 12:
+       pandecode_cs_trace_v12(ctx, trace_gpu_va, size, gpu_id);
+       break;
++#ifndef PAN_ARCH_ONLY_12
+    case 13:
+       pandecode_cs_trace_v13(ctx, trace_gpu_va, size, gpu_id);
+       break;
+@@ -496,6 +513,7 @@ pandecode_cs_trace(struct pandecode_context *ctx, uint64_t trace_gpu_va,
+    case 15:
+       pandecode_cs_trace_v15(ctx, trace_gpu_va, size, gpu_id);
+       break;
++#endif
+    default:
+       UNREACHABLE("Unsupported architecture");
+    }
+diff --git a/src/panfrost/genxml/meson.build b/src/panfrost/genxml/meson.build
+index aefbff7..8921283 100644
+--- a/src/panfrost/genxml/meson.build
++++ b/src/panfrost/genxml/meson.build
+@@ -20,7 +20,8 @@ idep_pan_packers = declare_dependency(
+ 
+ libpanfrost_decode_per_arch = []
+ 
+-foreach ver : ['4', '5', '6', '7', '9', '10', '11', '12', '13', '14', '15']
++_decode_archs = with_platform_windows ? ['12'] : ['4', '5', '6', '7', '9', '10', '11', '12', '13', '14', '15']
++foreach ver : _decode_archs
+   libpanfrost_decode_per_arch += static_library(
+     'pandecode-arch-v' + ver,
+     ['decode.c', 'decode_jm.c', 'decode_csf.c', pan_packers],
+diff --git a/src/panfrost/lib/kmod/meson.build b/src/panfrost/lib/kmod/meson.build
+index 20ee6db..3732442 100644
+--- a/src/panfrost/lib/kmod/meson.build
++++ b/src/panfrost/lib/kmod/meson.build
+@@ -6,9 +6,11 @@ libpankmod_lib_link_with = []
+ libpankmod_lib_inc = []
+ libpankmod_lib_code = [
+   'pan_kmod.c',
+-  'panfrost_kmod.c',
+   'panthor_kmod.c',
+ ]
++if not with_platform_windows
++  libpankmod_lib_code += ['panfrost_kmod.c']
++endif
+ 
+ if with_panfrost_vdrm
+   libpankmod_lib_inc += [inc_virtio_gpu, inc_virtio_vdrm, include_directories('virtio')]
+diff --git a/src/panfrost/lib/kmod/pan_kmod.c b/src/panfrost/lib/kmod/pan_kmod.c
+index 141bb49..7c083a5 100644
+--- a/src/panfrost/lib/kmod/pan_kmod.c
++++ b/src/panfrost/lib/kmod/pan_kmod.c
+@@ -12,7 +12,9 @@
+ #include "pan_kmod.h"
+ #include "pan_kmod_backend.h"
+ 
++#ifndef _WIN32
+ extern const struct pan_kmod_ops panfrost_kmod_ops;
++#endif
+ extern const struct pan_kmod_ops panthor_kmod_ops;
+ #ifdef HAVE_PANFROST_VDRM
+ extern const struct pan_kmod_ops panfrost_virtio_gpu_ops;
+@@ -23,10 +25,12 @@ static const struct backend {
+    const char *name;
+    const struct pan_kmod_ops *ops;
+ } backends[] = {
++#ifndef _WIN32
+    {
+       "panfrost",
+       &panfrost_kmod_ops,
+    },
++#endif
+    {
+       "panthor",
+       &panthor_kmod_ops,
+@@ -266,6 +270,8 @@ pan_kmod_queue_bo_map_sync(struct pan_kmod_bo *bo, uint64_t bo_offset,
+     * pan_kmod_deferred_bo_sync be initialized with size = 0.
+     */
+    uint64_t granularity = util_has_cache_ops() ? util_cache_granularity() : 64;
++   if (!granularity)
++      granularity = 64;
+    uint64_t start = bo_offset & ~(granularity - 1);
+    uint64_t end = ALIGN_POT(bo_offset + range, granularity);
+ 
+diff --git a/src/panfrost/lib/kmod/pan_kmod_backend.h b/src/panfrost/lib/kmod/pan_kmod_backend.h
+index e53ae1a..c96d29e 100644
+--- a/src/panfrost/lib/kmod/pan_kmod_backend.h
++++ b/src/panfrost/lib/kmod/pan_kmod_backend.h
+@@ -8,6 +8,9 @@
+ #include "util/log.h"
+ 
+ #include "pan_kmod.h"
++#ifdef _WIN32
++#include <unistd.h>
++#endif
+ 
+ #ifdef HAVE_PANFROST_VDRM
+ #include "util/macros.h"
+@@ -126,7 +129,11 @@ static inline void
+ pan_kmod_dev_cleanup(struct pan_kmod_dev *dev)
+ {
+    if (dev->flags & PAN_KMOD_DEV_FLAG_OWNS_FD)
++#ifdef _WIN32
++      win_panthor_close(dev->fd);
++#else
+       close(dev->fd);
++#endif
+ 
+    util_dynarray_fini(&dev->pending_bo_syncs.array);
+    util_sparse_array_finish(&dev->handle_to_bo.array);
+diff --git a/src/panfrost/lib/kmod/panthor_kmod.c b/src/panfrost/lib/kmod/panthor_kmod.c
+index b54818b..2492f71 100644
+--- a/src/panfrost/lib/kmod/panthor_kmod.c
++++ b/src/panfrost/lib/kmod/panthor_kmod.c
+@@ -392,10 +392,15 @@ panthor_kmod_dev_query_user_va_range(const struct pan_kmod_dev *dev)
+       .start = 0,
+ 
+       /* 3G/1G user/kernel VA split for 32-bit VA space. Otherwise, we reserve
+-       * half of the VA space for kernel objects.
++       * half of the VA space for kernel objects. On Windows MT6899, reserve
++       * [0x7000_0000_0000, 0x8000_0000_0000) for tiler heaps & kernel CSI rings.
+        */
++#ifdef _WIN32
++      .size = va_bits == 32 ? (1ull << (va_bits - 2)) * 3 : 0x0000700000000000ull,
++#else
+       .size =
+          va_bits == 32 ? (1ull << (va_bits - 2)) * 3 : 1ull << (va_bits - 1),
++#endif
+    };
+ }
+ 
+@@ -648,7 +653,7 @@ panthor_kmod_bo_export(struct pan_kmod_bo *bo)
+    return fd;
+ }
+ 
+-static off_t
++static int64_t
+ panthor_kmod_bo_get_mmap_offset(struct pan_kmod_bo *bo)
+ {
+    struct drm_panthor_bo_mmap_offset req = {.handle = bo->handle};
+@@ -667,7 +672,7 @@ static inline void *
+ panthor_kmod_bo_mmap(struct pan_kmod_bo *bo, int prot, int flags,
+                      void *host_addr)
+ {
+-   off_t mmap_offset;
++   int64_t mmap_offset;
+ 
+    mmap_offset = panthor_kmod_bo_get_mmap_offset(bo);
+    if (mmap_offset < 0)
+diff --git a/src/panfrost/lib/meson.build b/src/panfrost/lib/meson.build
+index 58bd867..3453b9c 100644
+--- a/src/panfrost/lib/meson.build
++++ b/src/panfrost/lib/meson.build
+@@ -4,7 +4,7 @@
+ 
+ subdir('kmod')
+ 
+-pixel_format_versions = ['5', '6', '7', '9', '10', '11', '12', '13', '14']
++pixel_format_versions = with_platform_windows ? ['12'] : ['5', '6', '7', '9', '10', '11', '12', '13', '14']
+ libpanfrost_pixel_format = []
+ 
+ deps_for_libpanfrost = [dep_libdrm, idep_pan_packers, idep_mesautil, libpanfrost_model_dep]
+@@ -22,7 +22,8 @@ endforeach
+ 
+ libpanfrost_per_arch = []
+ 
+-foreach ver : ['4', '5', '6', '7', '9', '10', '11', '12', '13', '14']
++_pan_lib_archs = with_platform_windows ? ['12'] : ['4', '5', '6', '7', '9', '10', '11', '12', '13', '14']
++foreach ver : _pan_lib_archs
+   libpanfrost_per_arch += static_library(
+     'pan-arch-v' + ver,
+     [
+diff --git a/src/panfrost/lib/pan_blend.h b/src/panfrost/lib/pan_blend.h
+index 0a84d4a..9498ef7 100644
+--- a/src/panfrost/lib/pan_blend.h
++++ b/src/panfrost/lib/pan_blend.h
+@@ -16,15 +16,15 @@
+ struct MALI_BLEND_EQUATION;
+ 
+ struct pan_blend_equation {
+-   unsigned blend_enable                  : 1;
+-   unsigned is_float                      : 1;
+-   enum pipe_blend_func rgb_func          : 3;
+-   enum pipe_blendfactor rgb_src_factor   : 5;
+-   enum pipe_blendfactor rgb_dst_factor   : 5;
+-   enum pipe_blend_func alpha_func        : 3;
+-   enum pipe_blendfactor alpha_src_factor : 5;
+-   enum pipe_blendfactor alpha_dst_factor : 5;
+-   unsigned color_mask                    : 4;
++   unsigned blend_enable     : 1;
++   unsigned is_float         : 1;
++   unsigned rgb_func         : 3;
++   unsigned rgb_src_factor   : 5;
++   unsigned rgb_dst_factor   : 5;
++   unsigned alpha_func       : 3;
++   unsigned alpha_src_factor : 5;
++   unsigned alpha_dst_factor : 5;
++   unsigned color_mask       : 4;
+ };
+ 
+ struct pan_blend_rt_state {
+diff --git a/src/panfrost/lib/pan_format.h b/src/panfrost/lib/pan_format.h
+index 362ad33..64a151e 100644
+--- a/src/panfrost/lib/pan_format.h
++++ b/src/panfrost/lib/pan_format.h
+@@ -169,6 +169,7 @@ struct pan_blendable_format {
+ };
+ 
+ #define pan_blendable_formats_v4 pan_blendable_formats_v5
++#ifndef PAN_ARCH_ONLY_12
+ extern const struct pan_blendable_format
+    pan_blendable_formats_v5[PIPE_FORMAT_COUNT];
+ extern const struct pan_blendable_format
+@@ -181,14 +182,17 @@ extern const struct pan_blendable_format
+    pan_blendable_formats_v10[PIPE_FORMAT_COUNT];
+ extern const struct pan_blendable_format
+    pan_blendable_formats_v11[PIPE_FORMAT_COUNT];
++#endif
+ extern const struct pan_blendable_format
+    pan_blendable_formats_v12[PIPE_FORMAT_COUNT];
++#ifndef PAN_ARCH_ONLY_12
+ extern const struct pan_blendable_format
+    pan_blendable_formats_v13[PIPE_FORMAT_COUNT];
+ extern const struct pan_blendable_format
+    pan_blendable_formats_v14[PIPE_FORMAT_COUNT];
+ extern const struct pan_blendable_format
+    pan_blendable_formats_v15[PIPE_FORMAT_COUNT];
++#endif
+ 
+ uint8_t pan_raw_format_mask_midgard(enum pipe_format *formats);
+ 
+@@ -197,6 +201,7 @@ pan_blendable_format_table(unsigned arch)
+ {
+    switch (arch) {
+ #define FMT_TABLE(x) case x: return pan_blendable_formats_v ## x
++#ifndef PAN_ARCH_ONLY_12
+    FMT_TABLE(4);
+    FMT_TABLE(5);
+    FMT_TABLE(6);
+@@ -204,9 +209,12 @@ pan_blendable_format_table(unsigned arch)
+    FMT_TABLE(9);
+    FMT_TABLE(10);
+    FMT_TABLE(11);
++#endif
+    FMT_TABLE(12);
++#ifndef PAN_ARCH_ONLY_12
+    FMT_TABLE(13);
+    FMT_TABLE(14);
++#endif
+ #undef FMT_TABLE
+    default:
+       assert(!"Unsupported architecture");
+@@ -215,22 +223,27 @@ pan_blendable_format_table(unsigned arch)
+ }
+ 
+ #define pan_pipe_format_v4 pan_pipe_format_v5
++#ifndef PAN_ARCH_ONLY_12
+ extern const struct pan_format pan_pipe_format_v5[PIPE_FORMAT_COUNT];
+ extern const struct pan_format pan_pipe_format_v6[PIPE_FORMAT_COUNT];
+ extern const struct pan_format pan_pipe_format_v7[PIPE_FORMAT_COUNT];
+ extern const struct pan_format pan_pipe_format_v9[PIPE_FORMAT_COUNT];
+ extern const struct pan_format pan_pipe_format_v10[PIPE_FORMAT_COUNT];
+ extern const struct pan_format pan_pipe_format_v11[PIPE_FORMAT_COUNT];
++#endif
+ extern const struct pan_format pan_pipe_format_v12[PIPE_FORMAT_COUNT];
++#ifndef PAN_ARCH_ONLY_12
+ extern const struct pan_format pan_pipe_format_v13[PIPE_FORMAT_COUNT];
+ extern const struct pan_format pan_pipe_format_v14[PIPE_FORMAT_COUNT];
+ extern const struct pan_format pan_pipe_format_v15[PIPE_FORMAT_COUNT];
++#endif
+ 
+ static inline const struct pan_format *
+ pan_format_table(unsigned arch)
+ {
+    switch (arch) {
+ #define FMT_TABLE(x) case x: return pan_pipe_format_v ## x
++#ifndef PAN_ARCH_ONLY_12
+    FMT_TABLE(4);
+    FMT_TABLE(5);
+    FMT_TABLE(6);
+@@ -238,9 +251,12 @@ pan_format_table(unsigned arch)
+    FMT_TABLE(9);
+    FMT_TABLE(10);
+    FMT_TABLE(11);
++#endif
+    FMT_TABLE(12);
++#ifndef PAN_ARCH_ONLY_12
+    FMT_TABLE(13);
+    FMT_TABLE(14);
++#endif
+ #undef FMT_TABLE
+    default:
+       assert(!"Unsupported architecture");
+diff --git a/src/panfrost/lib/pan_mod.h b/src/panfrost/lib/pan_mod.h
+index a898b58..5771563 100644
+--- a/src/panfrost/lib/pan_mod.h
++++ b/src/panfrost/lib/pan_mod.h
+@@ -100,6 +100,16 @@ pan_mod_get_handler(unsigned arch, uint64_t modifier)
+    return GENX(pan_mod_get_handler)(modifier);
+ }
+ #else
++#ifdef PAN_ARCH_ONLY_12
++const struct pan_mod_handler *pan_mod_get_handler_v12(uint64_t modifier);
++
++static inline const struct pan_mod_handler *
++pan_mod_get_handler(unsigned arch, uint64_t modifier)
++{
++   assert(arch == 12);
++   return pan_mod_get_handler_v12(modifier);
++}
++#else
+ const struct pan_mod_handler *pan_mod_get_handler_v4(uint64_t modifier);
+ const struct pan_mod_handler *pan_mod_get_handler_v5(uint64_t modifier);
+ const struct pan_mod_handler *pan_mod_get_handler_v6(uint64_t modifier);
+@@ -140,6 +150,7 @@ pan_mod_get_handler(unsigned arch, uint64_t modifier)
+    }
+ }
+ #endif
++#endif
+ 
+ #ifdef __cplusplus
+ } /* extern C */
+diff --git a/src/panfrost/lib/pan_trace.c b/src/panfrost/lib/pan_trace.c
+index bbaef51..bd0b15c 100644
+--- a/src/panfrost/lib/pan_trace.c
++++ b/src/panfrost/lib/pan_trace.c
+@@ -10,6 +10,11 @@
+ #include "util/os_misc.h"
+ #include "util/u_call_once.h"
+ 
++#ifdef _WIN32
++#include <string.h>
++#define strncasecmp _strnicmp
++#endif
++
+ #define PAN_TRACE_ENV_VAR "PAN_CPU_TRACE"
+ 
+ #define CATEGORY(str, flag) { str, ARRAY_SIZE(str) - 1, (uint64_t) (flag) }
+diff --git a/src/panfrost/libpan/meson.build b/src/panfrost/libpan/meson.build
+index 045eb4e..8955975 100644
+--- a/src/panfrost/libpan/meson.build
++++ b/src/panfrost/libpan/meson.build
+@@ -12,7 +12,8 @@ libpan_shader_files = files(
+ 
+ idep_libpan_per_arch = {}
+ 
+-foreach ver : ['6', '7', '9', '10', '11', '12', '13', '14']
++_libpan_archs = with_platform_windows ? ['12'] : ['6', '7', '9', '10', '11', '12', '13', '14']
++foreach ver : _libpan_archs
+   libpan_spv = custom_target(
+     input : libpan_shader_files,
+     output : 'libpan_v' + ver + '.spv',
+diff --git a/src/panfrost/meson.build b/src/panfrost/meson.build
+index 51cb16a..1293f91 100644
+--- a/src/panfrost/meson.build
++++ b/src/panfrost/meson.build
+@@ -6,9 +6,7 @@ inc_panfrost = include_directories([
+    '.', 'shared', 'compiler', 'lib', 'libpan', 'model',
+ ])
+ 
+-compile_args_panfrost = [
+-  '-Wno-pointer-arith'
+-]
++compile_args_panfrost = cc.get_supported_arguments(['-Wno-pointer-arith'])
+ 
+ if with_panfrost_rust
+   panfrost_rust_args = [
+diff --git a/src/panfrost/vulkan/meson.build b/src/panfrost/vulkan/meson.build
+index 568b7b5..e0832b8 100644
+--- a/src/panfrost/vulkan/meson.build
++++ b/src/panfrost/vulkan/meson.build
+@@ -143,7 +143,8 @@ common_per_arch_files = [
+   sha1_h,
+ ]
+ 
+-foreach arch : [6, 7, 10, 11, 12, 13, 14]
++_panvk_archs = with_platform_windows ? [12] : [6, 7, 10, 11, 12, 13, 14]
++foreach arch : _panvk_archs
+   per_arch_files = common_per_arch_files
+   inc_panvk_per_arch = []
+ 
+@@ -208,6 +209,7 @@ endif
+ libvulkan_panfrost = shared_library(
+   'vulkan_panfrost',
+   [libpanvk_files, panvk_entrypoints, panvk_tracepoints, panvk_drirc],
++  vs_module_defs : with_platform_windows ? vulkan_api_def : [],
+   include_directories : [
+     inc_include,
+     inc_src,
+@@ -239,6 +241,7 @@ libvulkan_panfrost = shared_library(
+   link_args : [vulkan_icd_link_args, ld_args_bsymbolic, ld_args_gc_sections, ld_args_build_id],
+   link_depends: vulkan_icd_link_depends,
+   gnu_symbol_visibility : 'hidden',
++  name_prefix : host_machine.system() == 'windows' ? '' : [],
+   install : true,
+ )
+ 
+@@ -258,18 +261,32 @@ endif
+ 
+ icd_file_name = libname_prefix + 'vulkan_panfrost.' + libname_suffix
+ 
++_panvk_icd_cmd = [
++  prog_python, '@INPUT0@',
++  '--api-version', '1.4', '--xml', '@INPUT1@',
++  '--sizeof-pointer', sizeof_pointer,
++  '--icd-lib-path', vulkan_icd_lib_path,
++  '--icd-filename', icd_file_name,
++  '--out', '@OUTPUT@',
++]
++_panvk_dev_icd_cmd = [
++  prog_python, '@INPUT0@',
++  '--api-version', '1.4', '--xml', '@INPUT1@',
++  '--sizeof-pointer', sizeof_pointer,
++  '--icd-lib-path', meson.current_build_dir(),
++  '--icd-filename', icd_file_name,
++  '--out', '@OUTPUT@',
++]
++if with_platform_windows
++  _panvk_icd_cmd += '--use-backslash'
++  _panvk_dev_icd_cmd += '--use-backslash'
++endif
++
+ panfrost_icd = custom_target(
+   'panfrost_icd',
+   input : [vk_icd_gen, vk_api_xml],
+   output : 'panfrost_icd.' + vulkan_manifest_suffix,
+-  command : [
+-    prog_python, '@INPUT0@',
+-    '--api-version', '1.4', '--xml', '@INPUT1@',
+-    '--sizeof-pointer', sizeof_pointer,
+-    '--icd-lib-path', vulkan_icd_lib_path,
+-    '--icd-filename', icd_file_name,
+-    '--out', '@OUTPUT@',
+-  ],
++  command : _panvk_icd_cmd,
+   build_by_default : true,
+   install_dir : with_vulkan_icd_dir,
+   install_tag : 'runtime',
+@@ -281,14 +298,7 @@ _dev_icd = custom_target(
+   'panfrost_devenv_icd',
+   input : [vk_icd_gen, vk_api_xml],
+   output : _dev_icdname,
+-  command : [
+-    prog_python, '@INPUT0@',
+-    '--api-version', '1.4', '--xml', '@INPUT1@',
+-    '--sizeof-pointer', sizeof_pointer,
+-    '--icd-lib-path', meson.current_build_dir(),
+-    '--icd-filename', icd_file_name,
+-    '--out', '@OUTPUT@',
+-  ],
++  command : _panvk_dev_icd_cmd,
+   build_by_default : true,
+ )
+ 
+diff --git a/src/panfrost/vulkan/panvk_instance.c b/src/panfrost/vulkan/panvk_instance.c
+index b519885..be554de 100644
+--- a/src/panfrost/vulkan/panvk_instance.c
++++ b/src/panfrost/vulkan/panvk_instance.c
+@@ -124,6 +124,9 @@ static const struct vk_instance_extension_table panvk_instance_extensions = {
+ #endif
+ #ifdef VK_USE_PLATFORM_XLIB_XRANDR_EXT
+    .EXT_acquire_xlib_display = true,
++#endif
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++   .KHR_win32_surface = true,
+ #endif
+    .EXT_debug_report = true,
+    .EXT_debug_utils = true,
+@@ -200,6 +203,22 @@ panvk_init_dri_options(struct panvk_instance *instance)
+                               .engineName = instance->vk.app_info.engine_name,
+                               .engineVersion = instance->vk.app_info.engine_version,
+                            });
++#ifdef _WIN32
++   /* Built with -Dxmlconfig=disabled, so 00-panvk-defaults.conf is not loaded.
++    * Chromium/Edge/Chrome ANGLE requires vertexPipelineStoresAndAtomics to expose
++    * OpenGL ES 3.0+ on Mali-G720 (Arch 12) instead of falling back to CPU WARP. */
++   if (instance->vk.app_info.engine_name &&
++       strcmp(instance->vk.app_info.engine_name, "ANGLE") == 0) {
++      instance->drirc.misc.force_enable_shader_atomics = true;
++   }
++   /* Enable Geometry Shaders & Transform Feedback by default on Windows so
++    * DXVK / UE4 (e.g. 3D LUT CombineLUTs WriteToSliceGS) work out of the box.
++    * poly_heap is allocated lazily on first GS draw; opt out via PANVK_ENABLE_GS_XFB=0. */
++   const char *gs_xfb_env = os_get_option("PANVK_ENABLE_GS_XFB");
++   if (!gs_xfb_env || (strcmp(gs_xfb_env, "0") != 0 && strcmp(gs_xfb_env, "false") != 0)) {
++      instance->drirc.misc.enable_gs_xfb = true;
++   }
++#endif
+ }
+ 
+ VKAPI_ATTR VkResult VKAPI_CALL
+@@ -215,6 +234,9 @@ panvk_CreateInstance(const VkInstanceCreateInfo *pCreateInfo,
+    panvk_debug_init();
+    pan_trace_init();
+ 
++#ifdef _WIN32
++   const char *ver_str = "panvk-win-" PACKAGE_VERSION;
++#else
+    const struct build_id_note *note =
+       build_id_find_nhdr_for_addr(panvk_CreateInstance);
+    if (!note) {
+@@ -227,6 +249,7 @@ panvk_CreateInstance(const VkInstanceCreateInfo *pCreateInfo,
+       return panvk_errorf(NULL, VK_ERROR_INITIALIZATION_FAILED,
+                           "build-id too short.  It needs to be a SHA");
+    }
++#endif
+ 
+    pAllocator = pAllocator ?: vk_default_allocator();
+    instance = vk_zalloc(pAllocator, sizeof(*instance), 8,
+@@ -265,7 +288,11 @@ panvk_CreateInstance(const VkInstanceCreateInfo *pCreateInfo,
+    VG(VALGRIND_CREATE_MEMPOOL(instance, 0, false));
+ 
+    STATIC_ASSERT(sizeof(instance->driver_build_sha) == BLAKE3_KEY_LEN);
++#ifdef _WIN32
++   _mesa_blake3_compute(ver_str, strlen(ver_str), instance->driver_build_sha);
++#else
+    copy_build_id_to_sha1(instance->driver_build_sha, note);
++#endif
+ 
+    *pInstance = panvk_instance_to_handle(instance);
+ 
+diff --git a/src/panfrost/vulkan/panvk_instance.h b/src/panfrost/vulkan/panvk_instance.h
+index 4b9a528..2c23ca5 100644
+--- a/src/panfrost/vulkan/panvk_instance.h
++++ b/src/panfrost/vulkan/panvk_instance.h
+@@ -42,7 +42,8 @@ extern uint64_t panvk_debug;
+ #if defined(VK_USE_PLATFORM_WAYLAND_KHR) || \
+     defined(VK_USE_PLATFORM_XCB_KHR) || \
+     defined(VK_USE_PLATFORM_XLIB_KHR) || \
+-    defined(VK_USE_PLATFORM_DISPLAY_KHR)
++    defined(VK_USE_PLATFORM_DISPLAY_KHR) || \
++    defined(VK_USE_PLATFORM_WIN32_KHR)
+ #define PANVK_USE_WSI_PLATFORM
+ #endif
+ 
+diff --git a/src/panfrost/vulkan/panvk_macros.h b/src/panfrost/vulkan/panvk_macros.h
+index 3052c0c..9294459 100644
+--- a/src/panfrost/vulkan/panvk_macros.h
++++ b/src/panfrost/vulkan/panvk_macros.h
+@@ -43,6 +43,31 @@ panvk_catch_indirect_alloc_failure(VkResult error)
+ 
+ #define panvk_arch_name(name, version) panvk_##version##_##name
+ 
++#define panvk_arch_dispatch(arch, name, ...)                                   \
++   do {                                                                        \
++      switch (arch) {                                                          \
++      case 12:                                                                 \
++         panvk_arch_name(name, v12)(__VA_ARGS__);                              \
++         break;                                                                \
++      default:                                                                 \
++         break;                                                                \
++      }                                                                        \
++   } while (0)
++
++#define panvk_arch_dispatch_ret(arch, name, ret, ...)                          \
++   do {                                                                        \
++      switch (arch) {                                                          \
++      case 12:                                                                 \
++         ret = panvk_arch_name(name, v12)(__VA_ARGS__);                        \
++         break;                                                                \
++      default:                                                                 \
++         UNREACHABLE("Unsupported architecture");                              \
++      }                                                                        \
++   } while (0)
++
++#ifndef PAN_ARCH_ONLY_12
++#undef panvk_arch_dispatch
++#undef panvk_arch_dispatch_ret
+ #define panvk_arch_dispatch(arch, name, ...)                                   \
+    do {                                                                        \
+       switch (arch) {                                                          \
+@@ -100,6 +125,7 @@ panvk_catch_indirect_alloc_failure(VkResult error)
+          UNREACHABLE("Unsupported architecture");                              \
+       }                                                                        \
+    } while (0)
++#endif
+ 
+ #ifdef PAN_ARCH
+ #if PAN_ARCH == 6
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index 9c14f7f..796db19 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -12,6 +12,9 @@
+  */
+ 
+ #include <sys/stat.h>
++#ifdef _WIN32
++#include <unistd.h>
++#endif
+ 
+ #include "util/disk_cache.h"
+ #include "util/os_misc.h"
+@@ -64,13 +67,17 @@
+    void panvk_v##_ver##_destroy_device(                                        \
+       struct panvk_device *device, const VkAllocationCallbacks *pAllocator)
+ 
++#ifndef PAN_ARCH_ONLY_12
+ PER_ARCH_FUNCS(6);
+ PER_ARCH_FUNCS(7);
+ PER_ARCH_FUNCS(10);
+ PER_ARCH_FUNCS(11);
++#endif
+ PER_ARCH_FUNCS(12);
++#ifndef PAN_ARCH_ONLY_12
+ PER_ARCH_FUNCS(13);
+ PER_ARCH_FUNCS(14);
++#endif
+ 
+ static VkResult
+ create_kmod_dev(struct panvk_physical_device *device,
+@@ -82,7 +89,11 @@ create_kmod_dev(struct panvk_physical_device *device,
+    }
+ 
+    const char *path = drm_device->nodes[DRM_NODE_RENDER];
++#ifdef _WIN32
++   int fd = win_panthor_open(path, O_RDWR | O_CLOEXEC);
++#else
+    int fd = open(path, O_RDWR | O_CLOEXEC);
++#endif
+    if (fd < 0) {
+       return panvk_errorf(instance, VK_ERROR_INCOMPATIBLE_DRIVER,
+                           "failed to open device '%s'", path);
+@@ -90,12 +101,19 @@ create_kmod_dev(struct panvk_physical_device *device,
+ 
+    uint32_t flags = PAN_KMOD_DEV_FLAG_OWNS_FD;
+ 
++#ifdef _WIN32
++   flags |= PAN_KMOD_DEV_FLAG_MMAP_SYNC_THROUGH_KERNEL;
++#endif
+    if (PANVK_DEBUG(NO_USER_MMAP_SYNC))
+       flags |= PAN_KMOD_DEV_FLAG_MMAP_SYNC_THROUGH_KERNEL;
+ 
+    device->kmod.dev = pan_kmod_dev_create(fd, flags, &instance->kmod.allocator);
+    if (!device->kmod.dev) {
++#ifdef _WIN32
++      win_panthor_close(fd);
++#else
+       close(fd);
++#endif
+ 
+       if (errno != -ENOMEM)
+          return VK_ERROR_INCOMPATIBLE_DRIVER;
+@@ -117,7 +135,11 @@ get_drm_device_ids(struct panvk_physical_device *device,
+ {
+    struct stat st;
+ 
++#ifdef _WIN32
++   if (win_panthor_stat(drm_device->nodes[DRM_NODE_RENDER], &st)) {
++#else
+    if (stat(drm_device->nodes[DRM_NODE_RENDER], &st)) {
++#endif
+       return vk_errorf(instance, VK_ERROR_INITIALIZATION_FAILED,
+                        "failed to query render node stat");
+    }
+@@ -125,7 +147,11 @@ get_drm_device_ids(struct panvk_physical_device *device,
+    device->drm.render_rdev = st.st_rdev;
+ 
+    if (drm_device->available_nodes & (1 << DRM_NODE_PRIMARY)) {
++#ifdef _WIN32
++      if (win_panthor_stat(drm_device->nodes[DRM_NODE_PRIMARY], &st)) {
++#else
+       if (stat(drm_device->nodes[DRM_NODE_PRIMARY], &st)) {
++#endif
+          return vk_errorf(instance, VK_ERROR_INITIALIZATION_FAILED,
+                           "failed to query primary node stat");
+       }
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+index c342e59..e6ec758 100644
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -65,11 +65,17 @@ panvk_per_arch(get_physical_device_extensions)(
+       .KHR_dynamic_rendering_local_read = true,
+       .KHR_extended_flags = true,
+       .KHR_external_fence = true,
++#ifndef _WIN32
+       .KHR_external_fence_fd = true,
++#endif
+       .KHR_external_memory = true,
++#ifndef _WIN32
+       .KHR_external_memory_fd = true,
++#endif
+       .KHR_external_semaphore = true,
++#ifndef _WIN32
+       .KHR_external_semaphore_fd = true,
++#endif
+       .KHR_format_feature_flags2 = true,
+       .KHR_get_memory_requirements2 = true,
+       .KHR_global_priority = true,
+@@ -125,8 +131,10 @@ panvk_per_arch(get_physical_device_extensions)(
+       .KHR_incremental_present = true,
+       .KHR_present_id = true,
+       .KHR_present_id2 = true,
++#ifndef _WIN32
+       .KHR_present_wait = true,
+       .KHR_present_wait2 = true,
++#endif
+       .KHR_swapchain = true,
+       .KHR_swapchain_mutable_format = true,
+       .KHR_swapchain_maintenance1 = true,
+@@ -169,8 +177,10 @@ panvk_per_arch(get_physical_device_extensions)(
+       .EXT_extended_dynamic_state2 = true,
+       .EXT_extended_dynamic_state3 = true,
+       .EXT_external_memory_acquire_unmodified = true,
++#ifndef _WIN32
+       .EXT_external_memory_dma_buf = true,
+       .EXT_external_semaphore_drm_syncobj = true,
++#endif
+       .EXT_global_priority = true,
+       .EXT_global_priority_query = true,
+       .EXT_graphics_pipeline_library = true,
+@@ -179,8 +189,10 @@ panvk_per_arch(get_physical_device_extensions)(
+       .EXT_host_query_reset = true,
+       .EXT_image_2d_view_of_3d = true,
+       .EXT_image_compression_control = true,
++#ifndef _WIN32
+       /* EXT_image_drm_format_modifier depends on KHR_sampler_ycbcr_conversion */
+       .EXT_image_drm_format_modifier = true,
++#endif
+       .EXT_image_robustness = true,
+       .EXT_image_sliced_view_of_3d = true,
+       .EXT_image_view_min_lod = true,
+@@ -188,17 +200,21 @@ panvk_per_arch(get_physical_device_extensions)(
+       .EXT_legacy_dithering = true,
+       .EXT_line_rasterization = true,
+       .EXT_load_store_op_none = true,
++#ifndef _WIN32
+       .EXT_map_memory_placed = true,
++#endif
+       .EXT_nested_command_buffer = PAN_ARCH >= 10,
+       .EXT_memory_budget = true,
+       .EXT_non_seamless_cube_map = true,
+       .EXT_mutable_descriptor_type = PAN_ARCH >= 9,
+       .EXT_multisampled_render_to_single_sampled = true,
++#ifndef _WIN32
+       .EXT_physical_device_drm = true,
++#endif
+       .EXT_pipeline_creation_cache_control = true,
+       .EXT_pipeline_creation_feedback = true,
+       .EXT_pipeline_robustness = true,
+-#ifdef PANVK_USE_WSI_PLATFORM
++#if defined(PANVK_USE_WSI_PLATFORM) && !defined(_WIN32)
+ 	  .EXT_present_timing =
+          device->kmod.dev->props.gpu_can_query_timestamp,
+ #endif
+@@ -726,10 +742,12 @@ panvk_per_arch(get_physical_device_features)(
+       .nestedCommandBufferRendering = PAN_ARCH >= 10,
+       .nestedCommandBufferSimultaneousUse = PAN_ARCH >= 10,
+ 
++#ifndef _WIN32
+       /* VK_EXT_map_memory_placed */
+       .memoryMapPlaced = true,
+       .memoryMapRangePlaced = false,
+       .memoryUnmapReserve = true,
++#endif
+ 
+       /* VK_EXT_non_seamless_cube_map */
+       .nonSeamlessCubeMap = true,
+@@ -756,7 +774,9 @@ panvk_per_arch(get_physical_device_features)(
+ 
+       /* VK_KHR_present_id2 */
+       .presentId2 = true,
++#endif
+ 
++#if defined(PANVK_USE_WSI_PLATFORM) && !defined(_WIN32)
+       /* VK_KHR_present_wait */
+       .presentWait = true,
+ 
+@@ -787,7 +807,7 @@ panvk_per_arch(get_physical_device_features)(
+       /* VK_EXT_multisampled_render_to_single_sampled */
+       .multisampledRenderToSingleSampled = true,
+ 
+-#ifdef PANVK_USE_WSI_PLATFORM
++#if defined(PANVK_USE_WSI_PLATFORM) && !defined(_WIN32)
+       /* VK_EXT_present_timing */
+       .presentTiming = true,
+       .presentAtRelativeTime = true,
+@@ -811,8 +831,10 @@ panvk_per_arch(get_physical_device_features)(
+       .descriptorBufferPushDescriptors = PAN_ARCH >= 9,
+       .descriptorBufferImageLayoutIgnored = PAN_ARCH >= 9,
+ 
++#ifndef _WIN32
+       /* VK_EXT_external_semaphore_drm_syncobj */
+       .externalSemaphoreDrmSyncobj = true,
++#endif
+    };
+ }
+ 
+@@ -1072,7 +1094,9 @@ panvk_per_arch(get_physical_device_properties)(
+       .optimalBufferCopyRowPitchAlignment = 64,
+ 
+       /* If we can't detect the cacheline size, assume 64 bytes cachelines. */
+-      .nonCoherentAtomSize = util_has_cache_ops() ? util_cache_granularity() : 64,
++      .nonCoherentAtomSize = (util_has_cache_ops() && util_cache_granularity())
++                                ? util_cache_granularity()
++                                : 64,
+ 
+       /* Vulkan 1.0 sparse properties */
+       .sparseResidencyNonResidentStrict = false,
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+index e8b5cc6..cc29686 100644
+--- a/src/panfrost/vulkan/panvk_vX_shader.c
++++ b/src/panfrost/vulkan/panvk_vX_shader.c
+@@ -2199,7 +2199,16 @@ panvk_deserialize_shader_variant(struct vk_device *vk_dev,
+    }
+ 
+    if (asm_str_size > 0) {
++#ifdef _WIN32
++      char *copy = malloc(asm_str_size + 1);
++      if (copy != NULL) {
++         memcpy(copy, asm_str, asm_str_size);
++         copy[asm_str_size] = '\0';
++      }
++      shader->asm_str = copy;
++#else
+       shader->asm_str = strndup(asm_str, asm_str_size);
++#endif
+       if (shader->asm_str == NULL)
+          return panvk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+    }
+diff --git a/src/panfrost/vulkan/panvk_wsi.c b/src/panfrost/vulkan/panvk_wsi.c
+index 1b4acc0..261ae7c 100644
+--- a/src/panfrost/vulkan/panvk_wsi.c
++++ b/src/panfrost/vulkan/panvk_wsi.c
+@@ -51,13 +51,22 @@ panvk_wsi_init(struct panvk_physical_device *physical_device)
+                             panvk_physical_device_to_handle(physical_device),
+                             panvk_wsi_proc_addr, &instance->vk.alloc, -1,
+                             &instance->drirc.options,
++#ifdef _WIN32
++                            &(struct wsi_device_options){.sw_device = true});
++#else
+                             &(struct wsi_device_options){.sw_device = false});
++#endif
+    if (result != VK_SUCCESS)
+       return result;
+ 
++#ifdef _WIN32
++   physical_device->wsi_device.supports_modifiers = false;
++   physical_device->wsi_device.force_bgra8_unorm_first = true;
++#else
+    physical_device->wsi_device.supports_modifiers = true;
+    physical_device->wsi_device.can_present_on_device =
+       panvk_can_present_on_device;
++#endif
+ 
+    physical_device->vk.wsi_device = &physical_device->wsi_device;
+ 
+diff --git a/src/poly/geometry.h b/src/poly/geometry.h
+index 8c58097..fc1187a 100644
+--- a/src/poly/geometry.h
++++ b/src/poly/geometry.h
+@@ -10,6 +10,10 @@
+ #include "util/bitscan.h"
+ #include "util/u_math.h"
+ 
++#if defined(_WIN32) && !defined(__OPENCL_VERSION__)
++typedef unsigned int uint;
++#endif
++
+ #ifdef __OPENCL_VERSION__
+ #include "compiler/libcl/libcl_vk.h"
+ #endif
+diff --git a/src/util/cache_ops.h b/src/util/cache_ops.h
+index 3ea796f..d8660e9 100644
+--- a/src/util/cache_ops.h
++++ b/src/util/cache_ops.h
+@@ -38,10 +38,10 @@ extern "C" {
+ static inline bool
+ util_has_cache_ops(void)
+ {
+-   /* TODO: Port to MSVC if and when we have Windows hardware drivers that
+-    * need cache flushing ops.
++   /* src/util/meson.build links cache_ops_null.c on MSVC and on Windows ARM64,
++    * so return false here to use kernel BO_SYNC and 64-byte granularity.
+     */
+-#if defined(_MSC_VER)
++#if defined(_MSC_VER) || (defined(_WIN32) && DETECT_ARCH_AARCH64)
+    return false;
+ #endif
+ 
+diff --git a/src/util/detect_arch.h b/src/util/detect_arch.h
+index e32de8d..93b9a74 100644
+--- a/src/util/detect_arch.h
++++ b/src/util/detect_arch.h
+@@ -58,9 +58,9 @@
+ #define DETECT_ARCH_X86 1
+ #endif
+ 
+-#if defined(__x86_64__) /* gcc */ || \
++#if (defined(__x86_64__) && !defined(__arm64ec__)) /* gcc */ || \
+     ((defined(_M_X64) || defined(_M_AMD64)) && !defined(_M_ARM64EC)) /* msvc */ || \
+-    defined(__x86_64) /* Sun cc */
++    (defined(__x86_64) && !defined(__arm64ec__)) /* Sun cc */
+ #define DETECT_ARCH_X86_64 1
+ #endif
+ 
+@@ -87,11 +87,11 @@
+ #define DETECT_ARCH_ARM 1
+ #endif
+ 
+-#if defined(__aarch64__) || defined(_M_ARM64) || defined(_M_ARM64EC)
++#if defined(__aarch64__) || defined(_M_ARM64) || defined(_M_ARM64EC) || defined(__arm64ec__)
+ #define DETECT_ARCH_AARCH64 1
+ #endif
+ 
+-#if defined(_M_ARM64EC)
++#if defined(_M_ARM64EC) || defined(__arm64ec__)
+ #define DETECT_ARCH_ARM64EC 1
+ #endif
+ 
+diff --git a/src/util/libsync.h b/src/util/libsync.h
+index 3e65bce..89be760 100644
+--- a/src/util/libsync.h
++++ b/src/util/libsync.h
+@@ -40,6 +40,16 @@
+ #include <stdlib.h>
+ #include <time.h>
+ 
++#ifdef _WIN32
++#ifndef CLOCK_MONOTONIC
++#define CLOCK_MONOTONIC 1
++static inline int clock_gettime(int clk_id, struct timespec *tp) {
++   (void)clk_id;
++   return timespec_get(tp, TIME_UTC) == TIME_UTC ? 0 : -1;
++}
++#endif
++#endif
++
+ #include "util/os_file.h"
+ 
+ #if defined(__cplusplus)
+diff --git a/src/util/macros.h b/src/util/macros.h
+index cca3485..3095939 100644
+--- a/src/util/macros.h
++++ b/src/util/macros.h
+@@ -223,6 +223,9 @@ do {                       \
+ #    define PACKED __attribute__((__packed__))
+ #  endif
+ #  define ENUM_PACKED __attribute__((packed))
++#elif defined(__clang__)
++#define PACKED __attribute__((__packed__))
++#define ENUM_PACKED
+ #else
+ #define PACKED
+ #define ENUM_PACKED
+diff --git a/src/util/meson.build b/src/util/meson.build
+index de8be7a..169a986 100644
+--- a/src/util/meson.build
++++ b/src/util/meson.build
+@@ -188,7 +188,7 @@ files_mesa_util = files(
+ 
+ libmesa_util_links = []
+ 
+-if host_machine.cpu_family() == 'aarch64' and cc.get_id() != 'msvc'
++if host_machine.cpu_family() == 'aarch64' and cc.get_id() != 'msvc' and host_machine.system() != 'windows'
+   files_mesa_util += files('cache_ops_aarch64.c')
+ elif host_machine.cpu_family() in ['x86', 'x86_64'] and cc.get_id() != 'msvc'
+   libmesa_util_clflush = static_library(
+diff --git a/src/util/os_file.c b/src/util/os_file.c
+index 0495a7b..8cd344c 100644
+--- a/src/util/os_file.c
++++ b/src/util/os_file.c
+@@ -46,9 +46,16 @@ os_file_create_unique(const char *filename, int filemode)
+ 
+ 
+ #if DETECT_OS_WINDOWS
++#ifdef HAVE_LIBDRM
++extern int win_panthor_dup(int fd);
++#endif
+ int
+ os_dupfd_cloexec(int fd)
+ {
++#ifdef HAVE_LIBDRM
++   if (fd >= 0x4000)
++      return win_panthor_dup(fd);
++#endif
+    /*
+     * On Windows child processes don't inherit handles by default:
+     * https://devblogs.microsoft.com/oldnewthing/20111216-00/?p=8873
+diff --git a/src/util/os_mman.h b/src/util/os_mman.h
+index 1567ee7..6cc844f 100644
+--- a/src/util/os_mman.h
++++ b/src/util/os_mman.h
+@@ -42,6 +42,9 @@
+ 
+ #if DETECT_OS_POSIX
+ #  include <sys/mman.h>
++#elif DETECT_OS_WINDOWS && defined(HAVE_LIBDRM)
++#  include <sys/mman.h>
++#elif DETECT_OS_WINDOWS
+ #else
+ #  error Unsupported OS
+ #endif
+@@ -51,7 +54,17 @@ extern "C" {
+ #endif
+ 
+ 
+-#if DETECT_OS_ANDROID && !defined(__LP64__)
++#if DETECT_OS_WINDOWS && defined(HAVE_LIBDRM)
++#  define os_mmap(addr, length, prot, flags, fd, offset) \
++             win_panthor_mmap((addr), (length), (prot), (flags), (fd), (int64_t)(offset))
++
++static inline int os_munmap(void *addr, size_t length)
++{
++   return win_panthor_munmap(addr, length);
++}
++#elif DETECT_OS_WINDOWS
++/* No HAVE_LIBDRM (e.g. standalone Zink WGL build) */
++#elif DETECT_OS_ANDROID && !defined(__LP64__)
+ /* 32-bit needs mmap64 for 64-bit offsets */
+ #  define os_mmap(addr, length, prot, flags, fd, offset) \
+              mmap64(addr, length, prot, flags, fd, offset)
+diff --git a/src/vulkan/runtime/vk_image.c b/src/vulkan/runtime/vk_image.c
+index 47f62f3..ac7b1aa 100644
+--- a/src/vulkan/runtime/vk_image.c
++++ b/src/vulkan/runtime/vk_image.c
+@@ -23,7 +23,7 @@
+ 
+ #include "vk_image.h"
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || (DETECT_OS_WINDOWS && defined(HAVE_LIBDRM))
+ #include <drm-uapi/drm_fourcc.h>
+ #endif
+ 
+@@ -111,7 +111,7 @@ vk_image_init(struct vk_device *device,
+       vk_find_struct_const(pCreateInfo->pNext, WSI_IMAGE_CREATE_INFO_MESA);
+    image->wsi_legacy_scanout = wsi_info && wsi_info->scanout;
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || (DETECT_OS_WINDOWS && defined(HAVE_LIBDRM))
+    image->drm_format_mod = ((1ULL << 56) - 1) /* DRM_FORMAT_MOD_INVALID */;
+ #endif
+ 
+@@ -202,7 +202,7 @@ vk_image_destroy(struct vk_device *device,
+    vk_object_free(device, alloc, image);
+ }
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || (DETECT_OS_WINDOWS && defined(HAVE_LIBDRM))
+ VKAPI_ATTR VkResult VKAPI_CALL
+ vk_common_GetImageDrmFormatModifierPropertiesEXT(UNUSED VkDevice device,
+                                                  VkImage _image,
+diff --git a/src/vulkan/runtime/vk_image.h b/src/vulkan/runtime/vk_image.h
+index b64139e..508a45a 100644
+--- a/src/vulkan/runtime/vk_image.h
++++ b/src/vulkan/runtime/vk_image.h
+@@ -80,7 +80,7 @@ struct vk_image {
+    /* wsi_image_create_info::scanout */
+    bool wsi_legacy_scanout;
+ 
+-#if DETECT_OS_LINUX || DETECT_OS_BSD
++#if DETECT_OS_LINUX || DETECT_OS_BSD || (DETECT_OS_WINDOWS && defined(HAVE_LIBDRM))
+    /* VK_EXT_drm_format_modifier
+     *
+     * Initialized by vk_image_create/init() to DRM_FORMAT_MOD_INVALID.  It's
+diff --git a/src/vulkan/util/vk_dispatch_table_gen.py b/src/vulkan/util/vk_dispatch_table_gen.py
+index ea8ab13..73a0bac 100644
+--- a/src/vulkan/util/vk_dispatch_table_gen.py
++++ b/src/vulkan/util/vk_dispatch_table_gen.py
+@@ -65,7 +65,7 @@ TEMPLATE_H = Template(COPYRIGHT + """\
+ extern "C" {
+ #endif
+ 
+-#ifdef _MSC_VER
++#if defined(_MSC_VER) || defined(__arm64ec__)
+ VKAPI_ATTR void VKAPI_CALL vk_entrypoint_stub(void);
+ #endif
+ 
+@@ -567,7 +567,7 @@ vk_device_entrypoint_is_enabled(int index, uint32_t core_version,
+    }
+ }
+ 
+-#ifdef _MSC_VER
++#if defined(_MSC_VER) || defined(__arm64ec__)
+ VKAPI_ATTR void VKAPI_CALL vk_entrypoint_stub(void)
+ {
+    UNREACHABLE("Entrypoint not implemented");
+@@ -609,7 +609,7 @@ void vk_${type}_dispatch_table_from_entrypoints(
+     if (overwrite) {
+         memset(dispatch_table, 0, sizeof(*dispatch_table));
+         for (unsigned i = 0; i < ARRAY_SIZE(${type}_compaction_table); i++) {
+-#ifdef _MSC_VER
++#if defined(_MSC_VER) || defined(__arm64ec__)
+             if (entry[i] == NULL || vk_function_is_stub(entry[i]))
+ #else
+             if (entry[i] == NULL)
+@@ -622,8 +622,8 @@ void vk_${type}_dispatch_table_from_entrypoints(
+     } else {
+         for (unsigned i = 0; i < ARRAY_SIZE(${type}_compaction_table); i++) {
+             unsigned disp_index = ${type}_compaction_table[i];
+-#ifdef _MSC_VER
+-            if (entry[i] != NULL &&
++#if defined(_MSC_VER) || defined(__arm64ec__)
++            if (entry[i] != NULL && !vk_function_is_stub(entry[i]) &&
+                 (disp[disp_index] == NULL || vk_function_is_stub(disp[disp_index])))
+ #else
+             if (disp[disp_index] == NULL)
+diff --git a/src/vulkan/util/vk_entrypoints_gen.py b/src/vulkan/util/vk_entrypoints_gen.py
+index b664ce1..3b4f4ba 100644
+--- a/src/vulkan/util/vk_entrypoints_gen.py
++++ b/src/vulkan/util/vk_entrypoints_gen.py
+@@ -59,7 +59,7 @@ extern "C" {
+  * On MSVC, weak symbols are not well supported, so we use the functionally
+  * equivalent /alternatename.
+  */
+-#if !defined(_MSC_VER) && defined(VK_ENTRY_USE_WEAK)
++#if !defined(_MSC_VER) && !defined(__arm64ec__) && defined(VK_ENTRY_USE_WEAK)
+ #define VK_ENTRY_WEAK __attribute__ ((weak))
+ #else
+ #define VK_ENTRY_WEAK
+@@ -174,14 +174,14 @@ TEMPLATE_C = Template(COPYRIGHT + """
+ #ifdef ${e.guard}
+     % endif
+     % for p in prefixes:
+-#ifdef _MSC_VER
++#if defined(_MSC_VER) || defined(__arm64ec__)
+ #ifdef _M_IX86
+       % for args_size in [4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 60, 104]:
+     #pragma comment(linker, "/alternatename:_${p}_${e.name}@${args_size}=_vk_entrypoint_stub@0")
+       % endfor
+ #else
+     #pragma comment(linker, "/alternatename:${p}_${e.name}=vk_entrypoint_stub")
+-#if defined(_M_ARM64EC)
++#if defined(_M_ARM64EC) || defined(__arm64ec__)
+     #pragma comment(linker, "/alternatename:#${p}_${e.name}=#vk_entrypoint_stub")
+ #endif
+ #endif
+@@ -209,7 +209,7 @@ const struct vk_${type}_entrypoint_table ${p}_${type}_entrypoints = {
+     % endif
+     .${e.name} = ${p}_${e.name},
+     % if e.guard is not None:
+-#elif defined(_MSC_VER)
++#elif defined(_MSC_VER) || defined(__arm64ec__)
+     .${e.name} = (PFN_vkVoidFunction)vk_entrypoint_stub,
+ #endif // ${e.guard}
+     % endif
+@@ -226,7 +226,7 @@ const struct vk_${type}_entrypoint_table ${tmpl_prefix}_${type}_entrypoints_${en
+     % endif
+     .${e.name} = ${tmpl_prefix}_${e.name}${v},
+     % if e.guard is not None:
+-#elif defined(_MSC_VER)
++#elif defined(_MSC_VER) || defined(__arm64ec__)
+     .${e.name} = (PFN_vkVoidFunction)vk_entrypoint_stub,
+ #endif // ${e.guard}
+     % endif
+diff --git a/src/vulkan/wsi/meson.build b/src/vulkan/wsi/meson.build
+index 403da70..53f8f21 100644
+--- a/src/vulkan/wsi/meson.build
++++ b/src/vulkan/wsi/meson.build
+@@ -5,7 +5,7 @@ files_vulkan_wsi = files('wsi_common.c')
+ links_vulkan_wsi = []
+ platform_deps = []
+ 
+-if dep_libdrm.found()
++if dep_libdrm.found() and not with_platform_windows
+   files_vulkan_wsi += files('wsi_common_drm.c')
+ endif
+ 
+diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+index 0a261f2..b53fd4a 100644
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -236,6 +236,7 @@ wsi_device_init(struct wsi_device *wsi,
+    WSI_GET_CB(WaitForFences);
+    WSI_GET_CB(MapMemory);
+    WSI_GET_CB(UnmapMemory);
++   WSI_GET_CB(InvalidateMappedMemoryRanges);
+    if (wsi->has_present_wait)
+       WSI_GET_CB(WaitSemaphores);
+ #undef WSI_GET_CB
+@@ -325,7 +326,7 @@ wsi_device_init(struct wsi_device *wsi,
+     * Drivers for non-PCI based GPUs are expected to override this after calling
+     * wsi_device_init().
+     */
+-#ifdef HAVE_LIBDRM
++#if defined(HAVE_LIBDRM) && !defined(_WIN32)
+    wsi->can_present_on_device = wsi_device_matches_drm_fd;
+ #else
+    wsi->can_present_on_device = present_false;
+@@ -416,7 +417,7 @@ get_blit_type(const struct wsi_device *wsi,
+       return wsi_cpu_image_needs_buffer_blit(wsi, cpu_params) ?
+          WSI_SWAPCHAIN_BUFFER_BLIT : WSI_SWAPCHAIN_NO_BLIT;
+    }
+-#ifdef HAVE_LIBDRM
++#if defined(HAVE_LIBDRM) && !defined(_WIN32)
+    case WSI_IMAGE_TYPE_DRM: {
+       const struct wsi_drm_image_params *drm_params =
+          container_of(params, const struct wsi_drm_image_params, base);
+@@ -466,7 +467,7 @@ configure_image(const struct wsi_swapchain *chain,
+          container_of(params, const struct wsi_cpu_image_params, base);
+       return wsi_configure_cpu_image(chain, pCreateInfo, cpu_params, info);
+    }
+-#ifdef HAVE_LIBDRM
++#if defined(HAVE_LIBDRM) && !defined(_WIN32)
+    case WSI_IMAGE_TYPE_DRM: {
+       const struct wsi_drm_image_params *drm_params =
+          container_of(params, const struct wsi_drm_image_params, base);
+@@ -580,7 +581,7 @@ wsi_swapchain_init(const struct wsi_device *wsi,
+    if (result != VK_SUCCESS)
+       goto fail;
+ 
+-#ifdef HAVE_LIBDRM
++#if defined(HAVE_LIBDRM) && !defined(_WIN32)
+    result = wsi_drm_init_swapchain_implicit_sync(chain);
+    if (result != VK_SUCCESS)
+       goto fail;
+@@ -918,7 +919,7 @@ wsi_create_image(const struct wsi_swapchain *chain,
+    }
+ 
+    if (info->explicit_sync) {
+-#if HAVE_LIBDRM
++#if defined(HAVE_LIBDRM) && !defined(_WIN32)
+       result = wsi_create_image_explicit_sync_drm(chain, image);
+       if (result != VK_SUCCESS)
+          goto fail;
+@@ -1034,7 +1035,7 @@ wsi_destroy_image(const struct wsi_swapchain *chain,
+ #endif
+ 
+    if (image->explicit_sync[WSI_ES_ACQUIRE].semaphore) {
+-#if HAVE_LIBDRM
++#if defined(HAVE_LIBDRM) && !defined(_WIN32)
+       wsi_destroy_image_explicit_sync_drm(chain, image);
+ #endif
+    }
+@@ -2251,7 +2252,7 @@ wsi_signal_semaphore_for_image(struct vk_device *device,
+ 
+    vk_semaphore_reset_temporary(device, semaphore);
+ 
+-#ifdef HAVE_LIBDRM
++#if defined(HAVE_LIBDRM) && !defined(_WIN32)
+    VkResult result = chain->image_info.explicit_sync ?
+       wsi_create_sync_for_image_syncobj(chain, image,
+                                         VK_SYNC_FEATURE_GPU_WAIT,
+@@ -2281,7 +2282,7 @@ wsi_signal_fence_for_image(struct vk_device *device,
+ 
+    vk_fence_reset_temporary(device, fence);
+ 
+-#ifdef HAVE_LIBDRM
++#if defined(HAVE_LIBDRM) && !defined(_WIN32)
+    VkResult result = chain->image_info.explicit_sync ?
+       wsi_create_sync_for_image_syncobj(chain, image,
+                                         VK_SYNC_FEATURE_CPU_WAIT,
+@@ -2901,7 +2902,7 @@ wsi_common_queue_present(const struct wsi_device *wsi,
+        * implicitly syncs on it.
+        */
+       if (swapchain->dma_buf_semaphore != VK_NULL_HANDLE) {
+-#ifdef HAVE_LIBDRM
++#if defined(HAVE_LIBDRM) && !defined(_WIN32)
+          assert(!swapchain->image_info.explicit_sync);
+          results[i] = wsi_signal_dma_buf_from_semaphore(swapchain, image);
+          if (results[i] != VK_SUCCESS)
+@@ -2911,7 +2912,7 @@ wsi_common_queue_present(const struct wsi_device *wsi,
+ #endif
+       }
+ 
+-      if (wsi->sw) {
++      if (wsi->sw && !swapchain->async_present) {
+          wsi->WaitForFences(vk_device_to_handle(dev),
+                             1, &swapchain->fences[image_index], true, ~0ull);
+       }
+@@ -3106,12 +3107,28 @@ static uint32_t
+ wsi_select_host_memory_type(const struct wsi_device *wsi,
+                             uint32_t type_bits)
+ {
+-   VkMemoryPropertyFlags req_props = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+-
+-   if (wsi->sw)
+-      req_props |= VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++   if (wsi->sw) {
++      /* Prefer HOST_CACHED+HOST_COHERENT, then non-coherent HOST_CACHED,
++       * and only fall back to uncached HOST_COHERENT if no cached type exists. */
++      const VkMemoryPropertyFlags cached_coherent =
++         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++         VK_MEMORY_PROPERTY_HOST_CACHED_BIT |
++         VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
++      const VkMemoryPropertyFlags cached_only =
++         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++         VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++      u_foreach_bit(t, type_bits) {
++         if (!(cached_coherent & ~wsi->memory_props.memoryTypes[t].propertyFlags))
++            return t;
++      }
++      u_foreach_bit(t, type_bits) {
++         if (!(cached_only & ~wsi->memory_props.memoryTypes[t].propertyFlags))
++            return t;
++      }
++   }
+ 
+-   return wsi_select_memory_type(wsi, req_props, 0 /* deny_props */, type_bits);
++   return wsi_select_memory_type(wsi, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
++                                 0 /* deny_props */, type_bits);
+ }
+ 
+ VkResult
+diff --git a/src/vulkan/wsi/wsi_common.h b/src/vulkan/wsi/wsi_common.h
+index fef8aee..cfeb2da 100644
+--- a/src/vulkan/wsi/wsi_common.h
++++ b/src/vulkan/wsi/wsi_common.h
+@@ -259,6 +259,7 @@ struct wsi_device {
+    WSI_CB(WaitForFences);
+    WSI_CB(MapMemory);
+    WSI_CB(UnmapMemory);
++   WSI_CB(InvalidateMappedMemoryRanges);
+    WSI_CB(WaitSemaphores);
+ #undef WSI_CB
+ 
+diff --git a/src/vulkan/wsi/wsi_common_private.h b/src/vulkan/wsi/wsi_common_private.h
+index 58b592a..1584e71 100644
+--- a/src/vulkan/wsi/wsi_common_private.h
++++ b/src/vulkan/wsi/wsi_common_private.h
+@@ -238,6 +238,7 @@ struct wsi_swapchain {
+     */
+    VkSemaphore present_id_timeline;
+    bool present_wait_enabled;
++   bool async_present;
+ 
+    int signal_dma_buf_from_semaphore;
+    /**
+diff --git a/src/vulkan/wsi/wsi_common_win32.cpp b/src/vulkan/wsi/wsi_common_win32.cpp
+index 0792998..de22809 100644
+--- a/src/vulkan/wsi/wsi_common_win32.cpp
++++ b/src/vulkan/wsi/wsi_common_win32.cpp
+@@ -27,6 +27,7 @@
+ #include <string.h>
+ 
+ #include "util/cnd_monotonic.h"
++#include "util/os_time.h"
+ #include "util/timespec.h"
+ #include "util/u_thread.h"
+ #include "vk_format.h"
+@@ -109,6 +110,13 @@ struct wsi_win32_swapchain {
+    VkExtent2D                 extent;
+    HWND wnd;
+    HDC chain_dc;
++   thrd_t present_thread;
++   bool present_thread_started;
++   bool present_stop;
++   struct u_cnd_monotonic present_cond;
++   uint32_t present_queue[16];
++   uint32_t present_head;
++   uint32_t present_tail;
+    struct wsi_win32_image     images[0];
+ };
+ 
+@@ -198,7 +206,7 @@ wsi_win32_surface_get_capabilities(VkIcdSurfaceBase *surf,
+          VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR |
+          VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR;
+    } else {
+-      caps->surfaceCapabilities.minImageCount = 1;
++      caps->surfaceCapabilities.minImageCount = 3;
+       /* Software callbacke, there is no real maximum */
+       caps->surfaceCapabilities.maxImageCount = 0;
+       /* GDI StretchBlt is opaque-only. */
+@@ -360,6 +368,19 @@ get_sorted_vk_formats(struct wsi_device *wsi_device, VkFormat *sorted_formats)
+    }
+ }
+ 
++static bool
++wsi_win32_allow_rgba_surface(const struct wsi_device *wsi_device)
++{
++   if (!wsi_device->sw)
++      return true;
++   static int allow_rgba = -1;
++   if (allow_rgba < 0) {
++      const char *env = getenv("PANVK_WIN32_ALLOW_RGBA_SURFACE");
++      allow_rgba = (env && env[0] == '1') ? 1 : 0;
++   }
++   return allow_rgba != 0;
++}
++
+ static VkResult
+ wsi_win32_surface_get_formats(VkIcdSurfaceBase *icd_surface,
+                               struct wsi_device *wsi_device,
+@@ -372,6 +393,9 @@ wsi_win32_surface_get_formats(VkIcdSurfaceBase *icd_surface,
+    get_sorted_vk_formats(wsi_device, sorted_formats);
+ 
+    for (unsigned i = 0; i < ARRAY_SIZE(sorted_formats); i++) {
++      if (sorted_formats[i] == VK_FORMAT_R8G8B8A8_UNORM &&
++          !wsi_win32_allow_rgba_surface(wsi_device))
++         continue;
+       vk_outarray_append_typed(VkSurfaceFormatKHR, &out, f) {
+          f->format = sorted_formats[i];
+          f->colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+@@ -394,6 +418,9 @@ wsi_win32_surface_get_formats2(VkIcdSurfaceBase *icd_surface,
+    get_sorted_vk_formats(wsi_device, sorted_formats);
+ 
+    for (unsigned i = 0; i < ARRAY_SIZE(sorted_formats); i++) {
++      if (sorted_formats[i] == VK_FORMAT_R8G8B8A8_UNORM &&
++          !wsi_win32_allow_rgba_surface(wsi_device))
++         continue;
+       vk_outarray_append_typed(VkSurfaceFormat2KHR, &out, f) {
+          assert(f->sType == VK_STRUCTURE_TYPE_SURFACE_FORMAT_2_KHR);
+          f->surfaceFormat.format = sorted_formats[i];
+@@ -405,6 +432,8 @@ wsi_win32_surface_get_formats2(VkIcdSurfaceBase *icd_surface,
+ }
+ 
+ static const VkPresentModeKHR present_modes_gdi[] = {
++   VK_PRESENT_MODE_IMMEDIATE_KHR,
++   VK_PRESENT_MODE_MAILBOX_KHR,
+    VK_PRESENT_MODE_FIFO_KHR,
+ };
+ static const VkPresentModeKHR present_modes_dxgi[] = {
+@@ -603,8 +632,11 @@ wsi_win32_image_init(VkDevice device_h,
+    if (chain->dxgi)
+       return VK_SUCCESS;
+ 
+-   chain->chain_dc = GetDC(chain->wnd);
+-   image->sw.dc = CreateCompatibleDC(chain->chain_dc);
++   chain->chain_dc = NULL;
++   HDC wnd_dc = GetDC(chain->wnd);
++   image->sw.dc = CreateCompatibleDC(wnd_dc);
++   if (wnd_dc)
++      ReleaseDC(chain->wnd, wnd_dc);
+    HBITMAP bmp = NULL;
+ 
+    BITMAPINFO info = {};
+@@ -651,10 +683,21 @@ wsi_win32_swapchain_destroy(struct wsi_swapchain *drv_chain,
+    struct wsi_win32_swapchain *chain =
+       (struct wsi_win32_swapchain *) drv_chain;
+ 
++   if (chain->present_thread_started) {
++      mtx_lock(&chain->acquire_mutex);
++      chain->present_stop = true;
++      u_cnd_monotonic_broadcast(&chain->present_cond);
++      mtx_unlock(&chain->acquire_mutex);
++      thrd_join(chain->present_thread, NULL);
++      u_cnd_monotonic_destroy(&chain->present_cond);
++      chain->present_thread_started = false;
++   }
++
+    for (uint32_t i = 0; i < chain->base.image_count; i++)
+       wsi_win32_image_finish(chain, allocator, &chain->images[i]);
+ 
+-   DeleteDC(chain->chain_dc);
++   if (chain->chain_dc)
++      ReleaseDC(chain->wnd, chain->chain_dc);
+ 
+    if (chain->surface->current_swapchain == chain)
+       chain->surface->current_swapchain = NULL;
+@@ -849,6 +892,246 @@ wsi_win32_queue_present_dxgi(struct wsi_win32_swapchain *chain,
+    return VK_SUCCESS;
+ }
+ 
++static VkResult
++wsi_win32_present_image_now(struct wsi_win32_swapchain *chain,
++                            uint32_t image_index,
++                            uint64_t *out_inv_ns,
++                            uint64_t *out_gdi_ns,
++                            bool *out_direct)
++{
++   struct wsi_win32_image *image = &chain->images[image_index];
++
++   uint64_t inv_t0 = out_inv_ns ? os_time_get_nano() : 0;
++   VkDeviceMemory readback_mem = image->base.blit.memory != VK_NULL_HANDLE
++                                    ? image->base.blit.memory
++                                    : image->base.memory;
++   if (readback_mem != VK_NULL_HANDLE && chain->wsi->wsi->InvalidateMappedMemoryRanges) {
++      const VkMappedMemoryRange range = {
++         VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
++         NULL,
++         readback_mem,
++         0,
++         VK_WHOLE_SIZE,
++      };
++      chain->wsi->wsi->InvalidateMappedMemoryRanges(chain->base.device, 1, &range);
++   }
++   if (out_inv_ns)
++      *out_inv_ns = os_time_get_nano() - inv_t0;
++
++   char *ptr = (char *)image->base.cpu_map;
++   /* 32-bit GDI bitmaps are BGRA. */
++   const VkFormat img_fmt = chain->base.image_info.create.format;
++   const bool swap_rb = img_fmt == VK_FORMAT_R8G8B8A8_UNORM ||
++                        img_fmt == VK_FORMAT_R8G8B8A8_SRGB;
++
++   if (!IsWindow(chain->wnd)) {
++      chain->status = VK_ERROR_SURFACE_LOST_KHR;
++      return chain->status;
++   }
++
++   static int use_bitblt = -1;
++   if (use_bitblt < 0) {
++      const char *env = getenv("PANVK_WIN32_USE_BITBLT");
++      use_bitblt = (env && env[0] == '1') ? 1 : 0;
++   }
++
++   uint64_t gdi_t0 = out_gdi_ns ? os_time_get_nano() : 0;
++   HDC wnd_dc = GetDC(chain->wnd);
++   bool presented_direct = false;
++   if (wnd_dc && !swap_rb && !use_bitblt) {
++      const uint32_t src_pitch = image->base.row_pitches[0];
++      if ((src_pitch % 4) == 0 && src_pitch >= chain->extent.width * 4) {
++         BITMAPINFO bmi = {};
++         bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
++         bmi.bmiHeader.biWidth = (LONG)(src_pitch / 4);
++         bmi.bmiHeader.biHeight = -(LONG)chain->extent.height;
++         bmi.bmiHeader.biPlanes = 1;
++         bmi.bmiHeader.biBitCount = 32;
++         bmi.bmiHeader.biCompression = BI_RGB;
++         int lines = SetDIBitsToDevice(wnd_dc,
++                                       0, 0,
++                                       chain->extent.width, chain->extent.height,
++                                       0, 0,
++                                       0, chain->extent.height,
++                                       ptr, &bmi, DIB_RGB_COLORS);
++         presented_direct = (lines > 0);
++      }
++   }
++
++   if (!presented_direct) {
++      char *dptr = (char *)image->sw.ppvBits;
++      if (!swap_rb && image->sw.bmp_row_pitch == image->base.row_pitches[0]) {
++         memcpy(dptr, ptr, (size_t)image->sw.bmp_row_pitch * chain->extent.height);
++      } else {
++         for (unsigned h = 0; h < chain->extent.height; h++) {
++            if (swap_rb) {
++               const uint32_t *src = (const uint32_t *)ptr;
++               uint32_t *dst = (uint32_t *)dptr;
++               for (unsigned w = 0; w < chain->extent.width; w++)
++                  dst[w] = (src[w] & 0xff00ff00) | ((src[w] >> 16) & 0xff) | ((src[w] & 0xff) << 16);
++            } else {
++               memcpy(dptr, ptr, chain->extent.width * 4);
++            }
++            dptr += image->sw.bmp_row_pitch;
++            ptr += image->base.row_pitches[0];
++         }
++      }
++      if (wnd_dc)
++         BitBlt(wnd_dc, 0, 0, chain->extent.width, chain->extent.height, image->sw.dc, 0, 0, SRCCOPY);
++   }
++
++   if (wnd_dc)
++      ReleaseDC(chain->wnd, wnd_dc);
++
++   if (out_gdi_ns)
++      *out_gdi_ns = os_time_get_nano() - gdi_t0;
++   if (out_direct)
++      *out_direct = presented_direct;
++
++   return chain->status;
++}
++
++static int
++wsi_win32_present_thread(void *arg)
++{
++   struct wsi_win32_swapchain *chain = (struct wsi_win32_swapchain *)arg;
++   u_thread_setname("panvk-wsi-pres");
++   static int max_gdi_hz = -1;
++   if (max_gdi_hz < 0) {
++      const char *env = getenv("PANVK_WIN32_MAX_GDI_HZ");
++      max_gdi_hz = env ? atoi(env) : 120;
++      if (max_gdi_hz < 0)
++         max_gdi_hz = 0;
++   }
++   const uint64_t min_gdi_ns = max_gdi_hz > 0 ? (1000000000ULL / (uint64_t)max_gdi_hz) : 0ULL;
++   uint64_t last_gdi_ns = 0;
++
++   const char *stats_env = getenv("PANVK_WIN32_PRESENT_STATS");
++   const bool stats_on = stats_env && stats_env[0] != '0' && stats_env[0] != '\0';
++   char stats_path[MAX_PATH] = {};
++   if (stats_on) {
++      const char *tmp = getenv("TEMP");
++      if (tmp && tmp[0])
++         snprintf(stats_path, sizeof(stats_path), "%s\\panvk_wsi_stats.log", tmp);
++      else
++         snprintf(stats_path, sizeof(stats_path), "C:\\Users\\Public\\panvk_wsi_stats.log");
++   }
++   uint64_t win_start_ns = stats_on ? os_time_get_nano() : 0;
++   uint64_t queued_count = 0, gdi_count = 0, gdi_direct = 0;
++   uint64_t skip_newer = 0, skip_hz = 0;
++   uint64_t sum_wait_ns = 0, sum_inv_ns = 0, sum_gdi_ns = 0;
++
++   for (;;) {
++      mtx_lock(&chain->acquire_mutex);
++      while (chain->present_head == chain->present_tail && !chain->present_stop)
++         u_cnd_monotonic_wait(&chain->present_cond, &chain->acquire_mutex);
++      if (chain->present_head == chain->present_tail && chain->present_stop) {
++         mtx_unlock(&chain->acquire_mutex);
++         break;
++      }
++      uint32_t idx = chain->present_queue[chain->present_head & 15];
++      chain->present_head++;
++      bool newer_pending = (chain->present_tail != chain->present_head);
++      bool skip_gdi = chain->present_stop ||
++         (newer_pending && chain->base.present_mode != VK_PRESENT_MODE_FIFO_KHR);
++      mtx_unlock(&chain->acquire_mutex);
++
++      if (stats_on) {
++         queued_count++;
++         if (skip_gdi && !chain->present_stop)
++            skip_newer++;
++      }
++
++      /* Always wait for the GPU blit fence before reading or recycling the image. */
++      uint64_t wait_t0 = stats_on ? os_time_get_nano() : 0;
++      if (chain->base.fences[idx] != VK_NULL_HANDLE) {
++         chain->wsi->wsi->WaitForFences(chain->base.device, 1,
++                                        &chain->base.fences[idx], true, ~0ull);
++      }
++      if (stats_on)
++         sum_wait_ns += (os_time_get_nano() - wait_t0);
++
++      if (!skip_gdi && min_gdi_ns > 0 &&
++          chain->base.present_mode != VK_PRESENT_MODE_FIFO_KHR &&
++          last_gdi_ns != 0) {
++         const uint64_t target_ns = last_gdi_ns + min_gdi_ns;
++         const uint64_t now_ns = os_time_get_nano();
++         if (now_ns < target_ns) {
++            struct timespec abs_ts;
++            timespec_from_nsec(&abs_ts, target_ns);
++            mtx_lock(&chain->acquire_mutex);
++            while (chain->present_head == chain->present_tail && !chain->present_stop) {
++               int wret = u_cnd_monotonic_timedwait(&chain->present_cond,
++                                                    &chain->acquire_mutex, &abs_ts);
++               if (wret != thrd_success || os_time_get_nano() >= target_ns)
++                  break;
++            }
++            if (chain->present_stop || chain->present_head != chain->present_tail) {
++               skip_gdi = true;
++               if (stats_on && !chain->present_stop)
++                  skip_hz++;
++            }
++            mtx_unlock(&chain->acquire_mutex);
++         }
++      }
++
++      if (!skip_gdi && chain->status == VK_SUCCESS) {
++         const uint64_t blit_start = os_time_get_nano();
++         if (min_gdi_ns > 0 && last_gdi_ns != 0 &&
++             blit_start < last_gdi_ns + 2ULL * min_gdi_ns)
++            last_gdi_ns += min_gdi_ns;
++         else
++            last_gdi_ns = blit_start;
++         uint64_t inv_ns = 0, gdi_ns = 0;
++         bool direct = false;
++         wsi_win32_present_image_now(chain, idx,
++                                     stats_on ? &inv_ns : NULL,
++                                     stats_on ? &gdi_ns : NULL,
++                                     stats_on ? &direct : NULL);
++         if (stats_on) {
++            gdi_count++;
++            if (direct)
++               gdi_direct++;
++            sum_inv_ns += inv_ns;
++            sum_gdi_ns += gdi_ns;
++         }
++      }
++
++      if (stats_on) {
++         uint64_t end_ns = os_time_get_nano();
++         uint64_t dt_ns = end_ns - win_start_ns;
++         if (dt_ns >= 1000000000ULL) {
++            const double dt_s = (double)dt_ns * 1e-9;
++            FILE *fp = fopen(stats_path, "a");
++            if (fp) {
++               fprintf(fp,
++                       "fmt=%d direct=%llu/%llu queued_fps=%.1f gdi_fps=%.1f "
++                       "skip_newer=%llu skip_hz=%llu wait_ms=%.2f inv_ms=%.2f gdi_ms=%.2f max_hz=%d\n",
++                       (int)chain->base.image_info.create.format,
++                       (unsigned long long)gdi_direct,
++                       (unsigned long long)gdi_count,
++                       (double)queued_count / dt_s,
++                       (double)gdi_count / dt_s,
++                       (unsigned long long)skip_newer,
++                       (unsigned long long)skip_hz,
++                       queued_count ? ((double)sum_wait_ns * 1e-6 / (double)queued_count) : 0.0,
++                       gdi_count ? ((double)sum_inv_ns * 1e-6 / (double)gdi_count) : 0.0,
++                       gdi_count ? ((double)sum_gdi_ns * 1e-6 / (double)gdi_count) : 0.0,
++                       max_gdi_hz);
++               fclose(fp);
++            }
++            win_start_ns = end_ns;
++            queued_count = gdi_count = gdi_direct = 0;
++            skip_newer = skip_hz = 0;
++            sum_wait_ns = sum_inv_ns = sum_gdi_ns = 0;
++         }
++      }
++
++      wsi_win32_set_image_idle(chain, &chain->images[idx]);
++   }
++   return 0;
++}
++
+ static VkResult
+ wsi_win32_queue_present(struct wsi_swapchain *drv_chain,
+                         uint32_t image_index,
+@@ -864,29 +1147,27 @@ wsi_win32_queue_present(struct wsi_swapchain *drv_chain,
+    if (chain->dxgi)
+       return wsi_win32_queue_present_dxgi(chain, image, damage);
+ 
+-   char *ptr = (char *)image->base.cpu_map;
+-   char *dptr = (char *)image->sw.ppvBits;
+-   /* 32-bit GDI bitmaps are BGRA. */
+-   const bool swap_rb = chain->base.image_info.create.format == VK_FORMAT_R8G8B8A8_UNORM;
+-
+-   for (unsigned h = 0; h < chain->extent.height; h++) {
+-      if (swap_rb) {
+-         const uint32_t *src = (const uint32_t *)ptr;
+-         uint32_t *dst = (uint32_t *)dptr;
+-         for (unsigned w = 0; w < chain->extent.width; w++)
+-            dst[w] = (src[w] & 0xff00ff00) | ((src[w] >> 16) & 0xff) | ((src[w] & 0xff) << 16);
+-      } else {
+-         memcpy(dptr, ptr, chain->extent.width * 4);
++   if (chain->base.async_present) {
++      mtx_lock(&chain->acquire_mutex);
++      while ((chain->present_tail - chain->present_head) >= 16 && !chain->present_stop)
++         u_cnd_monotonic_wait(&chain->acquire_cond, &chain->acquire_mutex);
++      if (chain->present_stop) {
++         image->state = WSI_IMAGE_IDLE;
++         mtx_unlock(&chain->acquire_mutex);
++         return chain->status;
+       }
+-      dptr += image->sw.bmp_row_pitch;
+-      ptr += image->base.row_pitches[0];
++      image->state = WSI_IMAGE_QUEUED;
++      chain->present_queue[chain->present_tail & 15] = image_index;
++      chain->present_tail++;
++      u_cnd_monotonic_broadcast(&chain->present_cond);
++      VkResult status = chain->status;
++      mtx_unlock(&chain->acquire_mutex);
++      return status;
+    }
+-   if (!StretchBlt(chain->chain_dc, 0, 0, chain->extent.width, chain->extent.height, image->sw.dc, 0, 0, chain->extent.width, chain->extent.height, SRCCOPY))
+-      chain->status = VK_ERROR_MEMORY_MAP_FAILED;
+ 
++   VkResult status = wsi_win32_present_image_now(chain, image_index, NULL, NULL, NULL);
+    wsi_win32_set_image_idle(chain, image);
+-
+-   return chain->status;
++   return status;
+ }
+ 
+ /* Flip-model swapchains can't have sRGB formats, but sRGB views of their
+@@ -1075,6 +1356,19 @@ wsi_win32_surface_create_swapchain(
+       chain->base.image_count++;
+    }
+ 
++   if (!chain->dxgi && chain->base.image_count >= 2) {
++      const char *env = getenv("PANVK_WIN32_ASYNC_PRESENT");
++      bool enable_async = !(env && env[0] == '0');
++      if (enable_async && u_cnd_monotonic_init(&chain->present_cond) == thrd_success) {
++         if (thrd_create(&chain->present_thread, wsi_win32_present_thread, chain) == thrd_success) {
++            chain->present_thread_started = true;
++            chain->base.async_present = true;
++         } else {
++            u_cnd_monotonic_destroy(&chain->present_cond);
++         }
++      }
++   }
++
+    *swapchain_out = &chain->base;
+ 
+    return VK_SUCCESS;

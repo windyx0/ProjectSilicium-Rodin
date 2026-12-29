@@ -1,0 +1,58 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=System
+ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider=%ProviderString%
+DriverVer=12/25/2026,2.2.1.2
+CatalogFile=mt6899gpu.cat
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+mt6899gpu.sys = 1,,
+
+[Manufacturer]
+%VendorName%=Standard,NTARM64
+
+[Standard.NTARM64]
+%Gpu.DeviceDesc%=Gpu_Install, ROOT\MT6899GPU
+
+[Gpu_Install.NT]
+CopyFiles=Drivers_Dir
+
+[Gpu_Install.NT.HW]
+AddReg = Gpu_Security_AddReg
+
+[Gpu_Security_AddReg]
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGWGX;;;WD)(A;;GRGWGX;;;RC)(A;;GRGWGX;;;AC)"
+
+[Drivers_Dir]
+mt6899gpu.sys
+
+[Gpu_Install.NT.Services]
+AddService = mt6899gpu, 0x00000002, Gpu_Service_Inst
+
+[Gpu_Service_Inst]
+DisplayName    = %Gpu.ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\mt6899gpu.sys
+
+[Gpu_Install.NT.Wdf]
+KmdfService = mt6899gpu, Gpu_wdfsect
+
+[Gpu_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+ProviderString = "Project Silicium"
+VendorName = "Xiaomi / MediaTek"
+DiskName = "Project Silicium MT6899 Mali-G720 GPU Bring-Up Driver Disk"
+Gpu.DeviceDesc = "MediaTek MT6899 ARM Mali-G720 MC7 GPU (Bring-Up)"
+Gpu.ServiceDesc = "MT6899 Mali-G720 GPU Bring-Up Driver"

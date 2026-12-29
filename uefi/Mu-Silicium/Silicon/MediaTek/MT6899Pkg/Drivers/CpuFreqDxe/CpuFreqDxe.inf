@@ -1,0 +1,39 @@
+## @file
+#  MediaTek MT6899 CPUFreq HW / FDVFS Initialization DXE Driver.
+#
+#  Copyright (c) Project Silicium authors.
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = CpuFreqDxe
+  FILE_GUID                      = 6B4F9A12-8C31-4E5D-9A77-6899CF000001
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = CpuFreqDxeInitialize
+
+[Sources]
+  CpuFreqDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  ArmPkg/ArmPkg.dec
+
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  CacheMaintenanceLib
+  DebugLib
+  IoLib
+  ArmLib
+  ArmSmcLib
+
+[Guids]
+  gEfiAcpi20TableGuid
+
+[Depex]
+  gEfiCpuArchProtocolGuid

@@ -1,0 +1,10 @@
+##
+# Copyright (c) Project Silicium authors.
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  DEC_SPECIFICATION              = 0x00010005
+  PACKAGE_NAME                   = rodinPkg
+  PACKAGE_GUID                   = 3E21AA50-D14C-41A8-B603-9FE6899A1001
+  PACKAGE_VERSION                = 0.1

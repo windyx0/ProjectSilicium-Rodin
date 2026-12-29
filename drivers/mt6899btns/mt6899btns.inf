@@ -1,0 +1,59 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=HIDClass
+ClassGuid={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider=%ProviderString%
+DriverVer=12/24/2026,1.2.0.0
+CatalogFile=mt6899btns.cat
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+mt6899btns.sys = 1,,
+
+[Manufacturer]
+%VendorName%=Standard,NTARM64
+
+[Standard.NTARM64]
+%Btns.DeviceDesc%=Btns_Install, ACPI\MEDT0040
+
+[Btns_Install.NT]
+CopyFiles=Drivers_Dir
+
+[Btns_Install.NT.HW]
+AddReg=Btns_AddReg
+
+[Btns_AddReg]
+HKR,,"LowerFilters",0x00010008,"vhf"
+
+[Drivers_Dir]
+mt6899btns.sys
+
+[Btns_Install.NT.Services]
+AddService = mt6899btns, %SPSVCINST_ASSOCSERVICE%, Btns_Service_Inst
+
+[Btns_Service_Inst]
+DisplayName    = %Btns.ServiceDesc%
+ServiceType    = 1               ; SERVICE_KERNEL_DRIVER
+StartType      = 3               ; SERVICE_DEMAND_START
+ErrorControl   = 1               ; SERVICE_ERROR_NORMAL
+ServiceBinary  = %12%\mt6899btns.sys
+
+[Btns_Install.NT.Wdf]
+KmdfService = mt6899btns, Btns_wdfsect
+
+[Btns_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ProviderString = "Project Silicium"
+VendorName = "Xiaomi / MediaTek"
+DiskName = "Project Silicium MT6899 Buttons Driver Disk"
+Btns.DeviceDesc = "MediaTek MT6899 Hardware Buttons (Power / Volume)"
+Btns.ServiceDesc = "MT6899 Hardware Buttons HID Driver"

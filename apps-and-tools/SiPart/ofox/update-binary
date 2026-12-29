@@ -1,0 +1,35 @@
+#!/sbin/sh
+OUTFD=$(ps | grep -v "grep" | grep -oE "update-binary(.*)" | cut -d " " -f 3)
+[ -z "$OUTFD" ] && OUTFD=$2
+ZIP="$3"
+
+ui_print() {
+  if [ -n "$OUTFD" ] && [ -e "/proc/self/fd/$OUTFD" ]; then
+    echo "ui_print $1" >> "/proc/self/fd/$OUTFD"
+    echo "ui_print" >> "/proc/self/fd/$OUTFD"
+  else
+    echo "$1"
+  fi
+}
+
+ui_print "======================================"
+ui_print "  SiPart v1.0 - rodin (OrangeFox)"
+ui_print "======================================"
+mkdir -p /sbin /tmp
+unzip -o "$ZIP" sipart -d /sbin >/dev/null 2>&1 || true
+unzip -o "$ZIP" sipart -d /tmp >/dev/null 2>&1 || true
+chmod 0755 /sbin/sipart /tmp/sipart 2>/dev/null || true
+
+if [ -x /sbin/sipart ]; then
+  ui_print "[OK] Installed to /sbin/sipart"
+  ui_print "[OK] Backup copy in /tmp/sipart"
+  ui_print " "
+  ui_print "Open OrangeFox Terminal and run:"
+  ui_print "  sipart"
+  ui_print "(or: sipart status)"
+  ui_print "======================================"
+  exit 0
+else
+  ui_print "[ERROR] Failed to extract sipart!"
+  exit 1
+fi

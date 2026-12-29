@@ -1,0 +1,2595 @@
+diff --git a/ArmPkg/Library/ArmGenericTimerPhyCounterLib/ArmGenericTimerPhyCounterLib.c b/ArmPkg/Library/ArmGenericTimerPhyCounterLib/ArmGenericTimerPhyCounterLib.c
+index fbbecdc..9378c27 100644
+--- a/ArmPkg/Library/ArmGenericTimerPhyCounterLib/ArmGenericTimerPhyCounterLib.c
++++ b/ArmPkg/Library/ArmGenericTimerPhyCounterLib/ArmGenericTimerPhyCounterLib.c
+@@ -59,7 +59,14 @@ ArmGenericTimerGetTimerFreq (
+   VOID
+   )
+ {
+-  return ArmReadCntFrq ();
++  UINTN Freq;
++
++  Freq = ArmReadCntFrq ();
++  if (!Freq) {
++    Freq = FixedPcdGet64 (PcdTimerFreqOverwrite);
++  }
++
++  return Freq;
+ }
+ 
+ UINTN
+diff --git a/ArmPkg/Library/ArmGenericTimerPhyCounterLib/ArmGenericTimerPhyCounterLib.inf b/ArmPkg/Library/ArmGenericTimerPhyCounterLib/ArmGenericTimerPhyCounterLib.inf
+index c37f272..0462650 100644
+--- a/ArmPkg/Library/ArmGenericTimerPhyCounterLib/ArmGenericTimerPhyCounterLib.inf
++++ b/ArmPkg/Library/ArmGenericTimerPhyCounterLib/ArmGenericTimerPhyCounterLib.inf
+@@ -22,7 +22,12 @@
+ [Packages]
+   MdePkg/MdePkg.dec
+   ArmPkg/ArmPkg.dec
++  SiliciumPkg/SiliciumPkg.dec
+ 
+ [LibraryClasses]
+   ArmLib
+   BaseLib
++  PcdLib
++
++[FixedPcd]
++  gSiliciumPkgTokenSpaceGuid.PcdTimerFreqOverwrite
+diff --git a/ArmPkg/Library/ArmGenericTimerVirtCounterLib/ArmGenericTimerVirtCounterLib.c b/ArmPkg/Library/ArmGenericTimerVirtCounterLib/ArmGenericTimerVirtCounterLib.c
+index 893125a..4b1018b 100644
+--- a/ArmPkg/Library/ArmGenericTimerVirtCounterLib/ArmGenericTimerVirtCounterLib.c
++++ b/ArmPkg/Library/ArmGenericTimerVirtCounterLib/ArmGenericTimerVirtCounterLib.c
+@@ -59,7 +59,14 @@ ArmGenericTimerGetTimerFreq (
+   VOID
+   )
+ {
+-  return ArmReadCntFrq ();
++  UINTN Freq;
++
++  Freq = ArmReadCntFrq ();
++  if (!Freq) {
++    Freq = FixedPcdGet64 (PcdTimerFreqOverwrite);
++  }
++
++  return Freq;
+ }
+ 
+ UINTN
+diff --git a/ArmPkg/Library/ArmGenericTimerVirtCounterLib/ArmGenericTimerVirtCounterLib.inf b/ArmPkg/Library/ArmGenericTimerVirtCounterLib/ArmGenericTimerVirtCounterLib.inf
+index 89fcb71..5c29ece 100644
+--- a/ArmPkg/Library/ArmGenericTimerVirtCounterLib/ArmGenericTimerVirtCounterLib.inf
++++ b/ArmPkg/Library/ArmGenericTimerVirtCounterLib/ArmGenericTimerVirtCounterLib.inf
+@@ -22,7 +22,12 @@
+ [Packages]
+   MdePkg/MdePkg.dec
+   ArmPkg/ArmPkg.dec
++  SiliciumPkg/SiliciumPkg.dec
+ 
+ [LibraryClasses]
+   ArmLib
+   BaseLib
++  PcdLib
++
++[FixedPcd]
++  gSiliciumPkgTokenSpaceGuid.PcdTimerFreqOverwrite
+diff --git a/BaseTools/Conf/tools_def.template b/BaseTools/Conf/tools_def.template
+index 22b8c17..17e7033 100644
+--- a/BaseTools/Conf/tools_def.template
++++ b/BaseTools/Conf/tools_def.template
+@@ -1001,7 +1001,7 @@ DEFINE CLANGPDB_IA32_TARGET          = -target i686-pc-windows-msvc
+ DEFINE CLANGPDB_X64_TARGET           = -target x86_64-pc-windows-msvc
+ DEFINE CLANGPDB_AARCH64_TARGET       = -target aarch64-unknown-windows-msvc
+ 
+-DEFINE CLANGPDB_WARNING_OVERRIDES    = -Wno-parentheses-equality -Wno-tautological-compare -Wno-tautological-constant-out-of-range-compare -Wno-empty-body -Wno-varargs -Wno-unknown-warning-option -Wno-unaligned-access -Wno-microsoft-enum-forward-reference
++DEFINE CLANGPDB_WARNING_OVERRIDES    = -Wno-parentheses-equality -Wno-tautological-compare -Wno-tautological-constant-out-of-range-compare -Wno-empty-body -Wno-varargs -Wno-unknown-warning-option -Wno-unaligned-access -Wno-microsoft-enum-forward-reference -Wno-unused-but-set-variable -Wno-unused-but-set-global -Wno-unused-variable
+ DEFINE CLANGPDB_ALL_CC_FLAGS         = DEF(GCC_ALL_CC_FLAGS) DEF(CLANGPDB_WARNING_OVERRIDES) -fno-stack-protector -funsigned-char -ftrap-function=undefined_behavior_has_been_optimized_away_by_clang -Wno-address -Wno-shift-negative-value -Wno-unknown-pragmas -Wno-incompatible-library-redeclaration -Wno-null-dereference -mno-implicit-float -mms-bitfields -mno-stack-arg-probe -fno-omit-frame-pointer -D __GNUC__=4 -D __GNUC_MINOR__=2 -D __GNUC_PATCHLEVEL__=1 -D __MINGW32__=1
+ 
+ ###########################
+diff --git a/BaseTools/Plugin/ClangToolChain/ClangToolChain.py b/BaseTools/Plugin/ClangToolChain/ClangToolChain.py
+index 1d6f7e7..415ee93 100644
+--- a/BaseTools/Plugin/ClangToolChain/ClangToolChain.py
++++ b/BaseTools/Plugin/ClangToolChain/ClangToolChain.py
+@@ -75,14 +75,28 @@ class ClangToolChain(IUefiBuildPlugin):
+             env = shell_environment.GetEnvironment()
+ 
+             if tool_chain_tag == "CLANGPDB":
+-                # Look for $(CLANG_BIN)/mingw32-make.exe to determine if in a mingw32 environment
++                # Look for $(CLANG_BIN)/mingw32-make.exe or make in PATH to determine if in a mingw32/make environment
+                 clang_bin_str = env.get_shell_var("CLANG_BIN")
++                if not clang_bin_str:
++                    w = shutil.which("clang") or "C:/Program Files/LLVM/bin/clang.exe"
++                    if Path(w).exists():
++                        clang_bin_str = Path(w).resolve().parent.as_posix() + "/"
++                        env.set_shell_var("CLANG_BIN", clang_bin_str)
+                 clang_bin_path = Path(clang_bin_str) if clang_bin_str else None
+-                if clang_bin_path and (clang_bin_path / "mingw32-make.exe").exists():
+-                    self.Logger.debug("CLANG_BIN is set to a mingw32 toolchain.")
++
++                has_make = (
++                    (clang_bin_path and (clang_bin_path / "mingw32-make.exe").exists())
++                    or (clang_bin_path and (clang_bin_path / "make.exe").exists())
++                    or shutil.which("mingw32-make")
++                    or shutil.which("make")
++                )
++
++                if has_make:
++                    self.Logger.debug("CLANG_BIN / PATH is set to a make/mingw32 toolchain.")
+                     # CLANGPDB requires lld-link.exe to generate PE/COFF images.
+-                    if not (clang_bin_path / "lld-link.exe").exists():
+-                        self.Logger.error("CLANG_BIN is set to a mingw32 toolchain but lld-link.exe not found.")
++                    has_lld = (clang_bin_path and (clang_bin_path / "lld-link.exe").exists()) or shutil.which("lld-link")
++                    if not has_lld:
++                        self.Logger.error("CLANG_BIN is set to a make toolchain but lld-link.exe not found.")
+                         return -1
+                     if self._configure_mingw32_host("CLANGPDB") is None:
+                         return -1
+@@ -231,9 +245,15 @@ class ClangToolChain(IUefiBuildPlugin):
+         if clang_host_bin:
+             self.Logger.debug("CLANG_HOST_BIN is already set.")
+         else:
+-            # The environment is mingw32 make; add "mingw32-" prefix.
+-            # The rest of the command is derived from definitions in tools.def.
+-            clang_host_bin = 'mingw32-'
++            # The environment is mingw32 make; add "mingw32-" prefix if mingw32-make exists, otherwise use make.
++            clang_bin_str = env.get_shell_var("CLANG_BIN")
++            clang_bin_path = Path(clang_bin_str) if clang_bin_str else None
++            if shutil.which("mingw32-make") or (clang_bin_path and (clang_bin_path / "mingw32-make.exe").exists()):
++                clang_host_bin = 'mingw32-'
++            elif shutil.which("make") or (clang_bin_path and (clang_bin_path / "make.exe").exists()):
++                clang_host_bin = ''
++            else:
++                clang_host_bin = 'mingw32-'
+         env.set_shell_var("CLANG_HOST_BIN", clang_host_bin)
+         return clang_host_bin
+ 
+diff --git a/BaseTools/Plugin/WindowsResourceCompiler/WinRcPath.py b/BaseTools/Plugin/WindowsResourceCompiler/WinRcPath.py
+index 348e847..b51b88e 100644
+--- a/BaseTools/Plugin/WindowsResourceCompiler/WinRcPath.py
++++ b/BaseTools/Plugin/WindowsResourceCompiler/WinRcPath.py
+@@ -7,6 +7,7 @@
+ # SPDX-License-Identifier: BSD-2-Clause-Patent
+ ##
+ import logging
++import shutil
+ from edk2toolext.environment.plugintypes.uefi_build_plugin import IUefiBuildPlugin
+ import edk2toollib.windows.locate_tools as locate_tools
+ from edk2toolext.environment import shell_environment
+@@ -30,6 +31,13 @@ class WinRcPath(IUefiBuildPlugin):
+         # If it does not exist, try to find it with FindToolInWinSdk
+         path = locate_tools.FindToolInWinSdk("rc.exe")
+         if path is None:
++            tag = thebuilder.env.GetValue("TOOL_CHAIN_TAG")
++            if tag in ["CLANGPDB", "CLANGDWARF"]:
++                logging.info(f"rc.exe not found in Windows SDK, but not required for {tag}.")
++                llvm_rc = shutil.which("llvm-rc") or (Path("C:/Program Files/LLVM/bin/llvm-rc.exe").exists() and "C:/Program Files/LLVM/bin/llvm-rc.exe")
++                dummy_path = Path(llvm_rc).parent if llvm_rc else Path(thebuilder.ws)
++                self._set_path(dummy_path)
++                return 0
+             logging.critical("Failed to find rc.exe")
+             return 1
+ 
+diff --git a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
+index 5bba6ea..8ad07ce 100644
+--- a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
++++ b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.c
+@@ -6,6 +6,8 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
+ 
+ **/
+ 
++#include <Library/UefiRuntimeServicesTableLib.h>
++
+ #include "BootManagerMenu.h"
+ 
+ EFI_HII_HANDLE  gStringPackHandle;
+@@ -344,9 +346,9 @@ IgnoreBootOption (
+   }
+ 
+   //
+-  // Ignore the hidden/inactive boot option.
++  // Ignore "UEFI Misc Device" boot options.
+   //
+-  if (((BootOption->Attributes & LOAD_OPTION_HIDDEN) != 0) || ((BootOption->Attributes & LOAD_OPTION_ACTIVE) == 0)) {
++  if (BootOption->Description != NULL && StrnCmp (BootOption->Description, L"UEFI Misc Device", 16) == 0) {
+     return TRUE;
+   }
+ 
+@@ -379,7 +381,7 @@ InitializeBootMenuData (
+   }
+ 
+   BootMenuData->TitleToken[0] = STRING_TOKEN (STR_BOOT_POPUP_MENU_TITLE_STRING);
+-  BootMenuData->PtrTokens     = AllocateZeroPool (BootOptionCount * sizeof (EFI_STRING_ID));
++  BootMenuData->PtrTokens     = AllocateZeroPool ((BootOptionCount + 2) * sizeof (EFI_STRING_ID));
+   ASSERT (BootMenuData->PtrTokens != NULL);
+ 
+   //
+@@ -399,10 +401,19 @@ InitializeBootMenuData (
+                                             );
+   }
+ 
++  //
++  // Add Power Off Option
++  //
++  BootMenuData->PtrTokens[StrIndex++] = HiiSetString (gStringPackHandle, 0, L"Power Off", NULL);
++
++  //
++  // Add Exit Option
++  //
++  BootMenuData->PtrTokens[StrIndex++] = HiiSetString (gStringPackHandle, 0, L"Exit", NULL);
++
+   BootMenuData->ItemCount    = StrIndex;
+   BootMenuData->HelpToken[0] = STRING_TOKEN (STR_BOOT_POPUP_MENU_HELP1_STRING);
+   BootMenuData->HelpToken[1] = STRING_TOKEN (STR_BOOT_POPUP_MENU_HELP2_STRING);
+-  BootMenuData->HelpToken[2] = STRING_TOKEN (STR_BOOT_POPUP_MENU_HELP3_STRING);
+   InitializeBootMenuScreen (BootMenuData);
+   BootMenuData->SelectItem = 0;
+   return EFI_SUCCESS;
+@@ -468,7 +479,7 @@ BootMenuSelectItem (
+       BootMenuData->ScrollBarControl.LastItem  = WantSelectItem;
+     }
+ 
+-    gST->ConOut->SetAttribute (gST->ConOut, EFI_WHITE | EFI_BACKGROUND_BLUE);
++    gST->ConOut->SetAttribute (gST->ConOut, EFI_WHITE | EFI_BACKGROUND_BLACK);
+     FirstItem   = BootMenuData->ScrollBarControl.FirstItem;
+     LastItem    = BootMenuData->ScrollBarControl.LastItem;
+     TopShadeNum = 0;
+@@ -539,7 +550,7 @@ BootMenuSelectItem (
+   //
+   FirstItem = BootMenuData->ScrollBarControl.FirstItem;
+   if ((WantSelectItem != BootMenuData->SelectItem) && !RePaintItems) {
+-    gST->ConOut->SetAttribute (gST->ConOut, EFI_WHITE | EFI_BACKGROUND_BLUE);
++    gST->ConOut->SetAttribute (gST->ConOut, EFI_WHITE | EFI_BACKGROUND_BLACK);
+     String   = HiiGetString (gStringPackHandle, BootMenuData->PtrTokens[BootMenuData->SelectItem], NULL);
+     PrintCol = StartCol  + 1;
+     PrintRow = StartRow + 3 + BootMenuData->SelectItem - FirstItem;
+@@ -550,7 +561,7 @@ BootMenuSelectItem (
+   //
+   // Print want to select item
+   //
+-  gST->ConOut->SetAttribute (gST->ConOut, EFI_WHITE | EFI_BACKGROUND_BLACK);
++  gST->ConOut->SetAttribute (gST->ConOut, EFI_BLACK | EFI_BACKGROUND_LIGHTGRAY);
+   String   = HiiGetString (gStringPackHandle, BootMenuData->PtrTokens[WantSelectItem], NULL);
+   PrintCol = StartCol  + 1;
+   PrintRow = StartRow + TITLE_TOKEN_COUNT + 2 + WantSelectItem - FirstItem;
+@@ -589,7 +600,7 @@ DrawBootPopupMenu (
+   gST->ConOut->ClearScreen (gST->ConOut);
+ 
+   SavedAttribute = gST->ConOut->Mode->Attribute;
+-  gST->ConOut->SetAttribute (gST->ConOut, EFI_WHITE | EFI_BACKGROUND_BLUE);
++  gST->ConOut->SetAttribute (gST->ConOut, EFI_WHITE | EFI_BACKGROUND_BLACK);
+   Width              = BootMenuData->MenuScreen.Width;
+   StartCol           = BootMenuData->MenuScreen.StartCol;
+   StartRow           = BootMenuData->MenuScreen.StartRow;
+@@ -754,6 +765,16 @@ BootFromSelectOption (
+       break;
+     }
+   }
++
++  // Power Off
++  if (SelectItem == ItemNum) {
++    gRT->ResetSystem (EfiResetShutdown, EFI_SUCCESS, 0, NULL);
++  }
++
++  // Exit
++  if (SelectItem == ItemNum + 1) {
++    gBS->Exit (gImageHandle, EFI_SUCCESS, 0, NULL);
++  }
+ }
+ 
+ /**
+diff --git a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.h b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.h
+index 697a44a..8b45ad1 100644
+--- a/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.h
++++ b/MdeModulePkg/Application/BootManagerMenuApp/BootManagerMenu.h
+@@ -22,7 +22,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
+ #include <Protocol/BootLogo.h>
+ 
+ #define TITLE_TOKEN_COUNT  1
+-#define HELP_TOKEN_COUNT   3
++#define HELP_TOKEN_COUNT   2
+ 
+ typedef struct _BOOT_MENU_SCREEN {
+   UINTN    StartCol;
+diff --git a/MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceIo.c b/MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceIo.c
+index 203d186..2f03e32 100644
+--- a/MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceIo.c
++++ b/MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceIo.c
+@@ -1429,6 +1429,16 @@ NonCoherentPciIoMap (
+   Bounce = ((Dev->Attributes & EFI_PCI_IO_ATTRIBUTE_DUAL_ADDRESS_CYCLE) == 0 &&
+             (EFI_PHYSICAL_ADDRESS)(UINTN)HostAddress + *NumberOfBytes > SIZE_4GB);
+ 
++  //
++  // Bounce <= 4KB transfers that straddle a 64KB physical boundary onto a single 4KB-aligned page
++  // so xHCI transfers never cross a 64KB boundary or require multi-TRB chaining.
++  //
++  if (!Bounce && (*NumberOfBytes > 0) && (*NumberOfBytes <= SIZE_4KB) &&
++      ((((UINTN)HostAddress ^ ((UINTN)HostAddress + *NumberOfBytes - 1)) & ~(UINTN)0xFFFFU) != 0))
++  {
++    Bounce = TRUE;
++  }
++
+   if (!Bounce) {
+     switch (Operation) {
+       case EfiPciIoOperationBusMasterRead:
+@@ -1486,6 +1496,19 @@ NonCoherentPciIoMap (
+     MapInfo->AllocAddress = (EFI_PHYSICAL_ADDRESS)(UINTN)AllocAddress;
+     if (Operation == EfiPciIoOperationBusMasterRead) {
+       gBS->CopyMem (AllocAddress, HostAddress, *NumberOfBytes);
++      mCpu->FlushDataCache (
++              mCpu,
++              MapInfo->AllocAddress,
++              *NumberOfBytes,
++              EfiCpuFlushTypeWriteBack
++              );
++    } else if (Operation == EfiPciIoOperationBusMasterWrite) {
++      mCpu->FlushDataCache (
++              mCpu,
++              MapInfo->AllocAddress,
++              *NumberOfBytes,
++              EfiCpuFlushTypeWriteBackInvalidate
++              );
+     }
+ 
+     *DeviceAddress   = MapInfo->AllocAddress;
+@@ -1632,6 +1655,12 @@ NonCoherentPciIoUnmap (
+     // and free the buffer.
+     //
+     if (MapInfo->Operation == EfiPciIoOperationBusMasterWrite) {
++      mCpu->FlushDataCache (
++              mCpu,
++              MapInfo->AllocAddress,
++              MapInfo->NumberOfBytes,
++              EfiCpuFlushTypeInvalidate
++              );
+       gBS->CopyMem (
+              MapInfo->HostAddress,
+              (VOID *)(UINTN)MapInfo->AllocAddress,
+diff --git a/MdeModulePkg/Bus/Pci/XhciDxe/Xhci.c b/MdeModulePkg/Bus/Pci/XhciDxe/Xhci.c
+index c337f15..0930357 100644
+--- a/MdeModulePkg/Bus/Pci/XhciDxe/Xhci.c
++++ b/MdeModulePkg/Bus/Pci/XhciDxe/Xhci.c
+@@ -1398,7 +1398,6 @@ XhcAsyncInterruptTransfer (
+   URB                *Urb;
+   EFI_STATUS         Status;
+   UINT8              SlotId;
+-  UINT8              Index;
+   EFI_TPL            OldTpl;
+ 
+   //
+@@ -1430,20 +1429,6 @@ XhcAsyncInterruptTransfer (
+   // Delete Async interrupt transfer request.
+   //
+   if (!IsNewTransfer) {
+-    //
+-    // The delete request may happen after device is detached.
+-    //
+-    for (Index = 0; Index < 255; Index++) {
+-      if (Xhc->UsbDevContext[Index + 1].BusDevAddr == DeviceAddress) {
+-        break;
+-      }
+-    }
+-
+-    if (Index == 255) {
+-      Status = EFI_INVALID_PARAMETER;
+-      goto ON_EXIT;
+-    }
+-
+     Status = XhciDelAsyncIntTransfer (Xhc, DeviceAddress, EndPointAddress);
+     DEBUG ((DEBUG_INFO, "XhcAsyncInterruptTransfer: remove old transfer for addr %d, Status = %r\n", DeviceAddress, Status));
+     goto ON_EXIT;
+@@ -1462,6 +1447,7 @@ XhcAsyncInterruptTransfer (
+   //
+   SlotId = XhcBusDevAddrToSlotId (Xhc, DeviceAddress);
+   if (SlotId == 0) {
++    Status = EFI_DEVICE_ERROR;
+     goto ON_EXIT;
+   }
+ 
+diff --git a/MdeModulePkg/Bus/Pci/XhciDxe/XhciSched.c b/MdeModulePkg/Bus/Pci/XhciDxe/XhciSched.c
+index 6997c96..5803033 100644
+--- a/MdeModulePkg/Bus/Pci/XhciDxe/XhciSched.c
++++ b/MdeModulePkg/Bus/Pci/XhciDxe/XhciSched.c
+@@ -399,11 +399,11 @@ XhcCreateTransferTrb (
+       TrbNum   = 0;
+       TrbStart = (TRB *)(UINTN)EPRing->RingEnqueue;
+       while (TotalLen < Urb->DataLen) {
+-        if ((TotalLen + 0x10000) >= Urb->DataLen) {
+-          Len = Urb->DataLen - TotalLen;
+-        } else {
+-          Len = 0x10000;
+-        }
++        UINTN  CurPhy    = (UINTN)((UINT8 *)Urb->DataPhy + TotalLen);
++        UINTN  MaxIn64K  = 0x10000U - (CurPhy & 0xFFFFU);
++        UINTN  Remaining = Urb->DataLen - TotalLen;
++
++        Len = (Remaining <= MaxIn64K) ? Remaining : MaxIn64K;
+ 
+         TrbStart                      = (TRB *)(UINTN)EPRing->RingEnqueue;
+         TrbStart->TrbNormal.TRBPtrLo  = XHC_LOW_32BIT ((UINT8 *)Urb->DataPhy + TotalLen);
+@@ -411,9 +411,16 @@ XhcCreateTransferTrb (
+         TrbStart->TrbNormal.Length    = (UINT32)Len;
+         TrbStart->TrbNormal.TDSize    = 0;
+         TrbStart->TrbNormal.IntTarget = 0;
++        TrbStart->TrbNormal.ENT       = 0;
+         TrbStart->TrbNormal.ISP       = 1;
++        TrbStart->TrbNormal.NS        = 0;
++        TrbStart->TrbNormal.CH        = ((TotalLen + Len) < Urb->DataLen) ? 1 : 0;
+         TrbStart->TrbNormal.IOC       = 1;
++        TrbStart->TrbNormal.IDT       = 0;
++        TrbStart->TrbNormal.RsvdZ1    = 0;
++        TrbStart->TrbNormal.BEI       = 0;
+         TrbStart->TrbNormal.Type      = TRB_TYPE_NORMAL;
++        TrbStart->TrbNormal.RsvdZ2    = 0;
+         //
+         // Update the cycle bit
+         //
+@@ -435,11 +442,11 @@ XhcCreateTransferTrb (
+       TrbNum   = 0;
+       TrbStart = (TRB *)(UINTN)EPRing->RingEnqueue;
+       while (TotalLen < Urb->DataLen) {
+-        if ((TotalLen + 0x10000) >= Urb->DataLen) {
+-          Len = Urb->DataLen - TotalLen;
+-        } else {
+-          Len = 0x10000;
+-        }
++        UINTN  CurPhy    = (UINTN)((UINT8 *)Urb->DataPhy + TotalLen);
++        UINTN  MaxIn64K  = 0x10000U - (CurPhy & 0xFFFFU);
++        UINTN  Remaining = Urb->DataLen - TotalLen;
++
++        Len = (Remaining <= MaxIn64K) ? Remaining : MaxIn64K;
+ 
+         TrbStart                      = (TRB *)(UINTN)EPRing->RingEnqueue;
+         TrbStart->TrbNormal.TRBPtrLo  = XHC_LOW_32BIT ((UINT8 *)Urb->DataPhy + TotalLen);
+@@ -447,9 +454,16 @@ XhcCreateTransferTrb (
+         TrbStart->TrbNormal.Length    = (UINT32)Len;
+         TrbStart->TrbNormal.TDSize    = 0;
+         TrbStart->TrbNormal.IntTarget = 0;
++        TrbStart->TrbNormal.ENT       = 0;
+         TrbStart->TrbNormal.ISP       = 1;
++        TrbStart->TrbNormal.NS        = 0;
++        TrbStart->TrbNormal.CH        = ((TotalLen + Len) < Urb->DataLen) ? 1 : 0;
+         TrbStart->TrbNormal.IOC       = 1;
++        TrbStart->TrbNormal.IDT       = 0;
++        TrbStart->TrbNormal.RsvdZ1    = 0;
++        TrbStart->TrbNormal.BEI       = 0;
+         TrbStart->TrbNormal.Type      = TRB_TYPE_NORMAL;
++        TrbStart->TrbNormal.RsvdZ2    = 0;
+         //
+         // Update the cycle bit
+         //
+@@ -741,25 +755,51 @@ XhcDequeueTrbFromEndpoint (
+   EFI_STATUS  Status;
+   UINT8       Dci;
+   UINT8       SlotId;
++  UINT8       EPState;
++  VOID        *OutputContext;
+ 
+   Status = EFI_SUCCESS;
+   SlotId = XhcBusDevAddrToSlotId (Xhc, Urb->Ep.BusAddr);
+   if (SlotId == 0) {
+-    return EFI_DEVICE_ERROR;
++    return EFI_SUCCESS;
+   }
+ 
+   Dci = XhcEndpointToDci (Urb->Ep.EpAddr, (UINT8)(Urb->Ep.Direction));
+   ASSERT (Dci < 32);
+ 
+-  DEBUG ((DEBUG_VERBOSE, "Stop Slot = %x,Dci = %x\n", SlotId, Dci));
++  OutputContext = Xhc->UsbDevContext[SlotId].OutputContext;
++  if (OutputContext == NULL) {
++    return EFI_SUCCESS;
++  }
++
++  if (Xhc->HcCParams.Data.Csz == 0) {
++    EPState = (UINT8)((DEVICE_CONTEXT *)OutputContext)->EP[Dci - 1].EPState;
++  } else {
++    EPState = (UINT8)((DEVICE_CONTEXT_64 *)OutputContext)->EP[Dci - 1].EPState;
++  }
++
++  DEBUG ((DEBUG_VERBOSE, "Stop Slot = %x, Dci = %x, EPState = %x\n", SlotId, Dci, EPState));
++
++  if (EPState == 0) {
++    // Endpoint is Disabled (e.g. device detached); nothing to stop or dequeue
++    return EFI_SUCCESS;
++  }
+ 
+   //
+-  // 1) Send Stop endpoint command to stop xHC from executing of the TDs on the endpoint
++  // 1) Move endpoint to Stopped state before updating Transfer Ring Dequeue Pointer
+   //
+-  Status = XhcStopEndpoint (Xhc, SlotId, Dci, Urb);
+-  if (EFI_ERROR (Status)) {
+-    DEBUG ((DEBUG_ERROR, "XhcDequeueTrbFromEndpoint: Stop Endpoint Failed, Status = %r\n", Status));
+-    goto Done;
++  if (EPState == 1) {
++    Status = XhcStopEndpoint (Xhc, SlotId, Dci, Urb);
++    if (EFI_ERROR (Status)) {
++      DEBUG ((DEBUG_ERROR, "XhcDequeueTrbFromEndpoint: Stop Endpoint Failed (EPState=%x), Status = %r\n", EPState, Status));
++      goto Done;
++    }
++  } else if ((EPState == 2) || (EPState == 4)) {
++    Status = XhcResetEndpoint (Xhc, SlotId, Dci);
++    if (EFI_ERROR (Status)) {
++      DEBUG ((DEBUG_ERROR, "XhcDequeueTrbFromEndpoint: Reset Endpoint Failed (EPState=%x), Status = %r\n", EPState, Status));
++      goto Done;
++    }
+   }
+ 
+   //
+@@ -1213,19 +1253,19 @@ XhcCheckUrbResult (
+       case TRB_COMPLETION_STALL_ERROR:
+         CheckedUrb->Result  |= EFI_USB_ERR_STALL;
+         CheckedUrb->Finished = TRUE;
+-        DEBUG ((DEBUG_ERROR, "XhcCheckUrbResult: STALL_ERROR! Completecode = %x\n", EvtTrb->Completecode));
++        DEBUG ((DEBUG_ERROR, "XhcCheckUrbResult: STALL_ERROR! Slot=%u Ep=0x%02x Completecode = %x\n", (UINT32)EvtTrb->SlotId, (UINT32)CheckedUrb->Ep.EpAddr, EvtTrb->Completecode));
+         goto EXIT;
+ 
+       case TRB_COMPLETION_BABBLE_ERROR:
+         CheckedUrb->Result  |= EFI_USB_ERR_BABBLE;
+         CheckedUrb->Finished = TRUE;
+-        DEBUG ((DEBUG_ERROR, "XhcCheckUrbResult: BABBLE_ERROR! Completecode = %x\n", EvtTrb->Completecode));
++        DEBUG ((DEBUG_ERROR, "XhcCheckUrbResult: BABBLE_ERROR! Slot=%u Ep=0x%02x Completecode = %x\n", (UINT32)EvtTrb->SlotId, (UINT32)CheckedUrb->Ep.EpAddr, EvtTrb->Completecode));
+         goto EXIT;
+ 
+       case TRB_COMPLETION_DATA_BUFFER_ERROR:
+         CheckedUrb->Result  |= EFI_USB_ERR_BUFFER;
+         CheckedUrb->Finished = TRUE;
+-        DEBUG ((DEBUG_ERROR, "XhcCheckUrbResult: ERR_BUFFER! Completecode = %x\n", EvtTrb->Completecode));
++        DEBUG ((DEBUG_ERROR, "XhcCheckUrbResult: ERR_BUFFER! Slot=%u Ep=0x%02x Completecode = %x\n", (UINT32)EvtTrb->SlotId, (UINT32)CheckedUrb->Ep.EpAddr, EvtTrb->Completecode));
+         goto EXIT;
+ 
+       //
+@@ -1234,7 +1274,7 @@ XhcCheckUrbResult (
+       case TRB_COMPLETION_USB_TRANSACTION_ERROR:
+         CheckedUrb->Result  |= EDKII_USB_ERR_TRANSACTION;
+         CheckedUrb->Finished = TRUE;
+-        DEBUG ((DEBUG_ERROR, "XhcCheckUrbResult: TRANSACTION_ERROR! Completecode = %x\n", EvtTrb->Completecode));
++        DEBUG ((DEBUG_ERROR, "XhcCheckUrbResult: TRANSACTION_ERROR! Slot=%u Ep=0x%02x Completecode = %x\n", (UINT32)EvtTrb->SlotId, (UINT32)CheckedUrb->Ep.EpAddr, EvtTrb->Completecode));
+         goto EXIT;
+ 
+       case TRB_COMPLETION_STOPPED:
+@@ -1261,12 +1301,16 @@ XhcCheckUrbResult (
+             (TRBType == TRB_TYPE_ISOCH))
+         {
+           CheckedUrb->Completed += (((TRANSFER_TRB_NORMAL *)TRBPtr)->Length - EvtTrb->Length);
++          if (EvtTrb->Completecode == TRB_COMPLETION_SHORT_PACKET) {
++            CheckedUrb->StartDone = TRUE;
++            CheckedUrb->EndDone   = TRUE;
++          }
+         }
+ 
+         break;
+ 
+       default:
+-        DEBUG ((DEBUG_ERROR, "Transfer Default Error Occur! Completecode = 0x%x!\n", EvtTrb->Completecode));
++        DEBUG ((DEBUG_ERROR, "Transfer Default Error Occur! Slot=%u Ep=0x%02x Completecode = 0x%x!\n", (UINT32)EvtTrb->SlotId, (UINT32)CheckedUrb->Ep.EpAddr, EvtTrb->Completecode));
+         CheckedUrb->Result  |= EFI_USB_ERR_TIMEOUT;
+         CheckedUrb->Finished = TRUE;
+         goto EXIT;
+@@ -2201,11 +2245,56 @@ XhcCmdRingCmdAbort (
+   IN UINT8              SlotId
+   )
+ {
++  EFI_STATUS            Status;
++  TRB_TEMPLATE          *EvtTrb;
++  EVT_TRB_COMMAND_COMPLETION  *CmdEvt;
++  UINTN                 Poll;
++  UINTN                 Idx;
++  UINT64                XhcDequeue;
++  UINT32                Low;
++  UINT32                High;
++  EFI_PHYSICAL_ADDRESS  PhyAddr;
++  BOOLEAN               SawStopped;
++
+   //
+-  // Set XHC_CRCR_CA bit in XHC_CRCR_OFFSET to abort command.
++  // Set XHC_CRCR_CA bit in XHC_CRCR_OFFSET to abort command, then wait for CRR == 0
++  // and drain the Command Ring Stopped (0x18) event so subsequent commands stay in sync.
+   //
+   DEBUG ((DEBUG_INFO, "Command Ring Control set Command Abort, SlotId: %d\n", SlotId));
+   XhcSetOpRegBit (Xhc, XHC_CRCR_OFFSET, XHC_CRCR_CA);
++  XhcWaitOpRegBit (Xhc, XHC_CRCR_OFFSET, XHC_CRCR_CRR, FALSE, 500);
++
++  SawStopped = FALSE;
++  for (Poll = 0; Poll < 50 && !SawStopped; Poll++) {
++    XhcSyncEventRing (Xhc, &Xhc->EventRing);
++    for (Idx = 0; Idx < Xhc->EventRing.TrbNumber; Idx++) {
++      EvtTrb = NULL;
++      Status = XhcCheckNewEvent (Xhc, &Xhc->EventRing, &EvtTrb);
++      if (Status == EFI_NOT_READY) {
++        break;
++      }
++
++      if ((EvtTrb != NULL) && (EvtTrb->Type == TRB_TYPE_COMMAND_COMPLT_EVENT)) {
++        CmdEvt = (EVT_TRB_COMMAND_COMPLETION *)EvtTrb;
++        if (CmdEvt->Completecode == 24) {
++          SawStopped = TRUE;
++        }
++      }
++    }
++
++    if (!SawStopped) {
++      gBS->Stall (1000);
++    }
++  }
++
++  Low        = XhcReadRuntimeReg (Xhc, XHC_ERDP_OFFSET);
++  High       = XhcReadRuntimeReg (Xhc, XHC_ERDP_OFFSET + 4);
++  XhcDequeue = (UINT64)(LShiftU64 ((UINT64)High, 32) | Low);
++  PhyAddr    = UsbHcGetPciAddrForHostAddr (Xhc->MemPool, Xhc->EventRing.EventRingDequeue, sizeof (TRB_TEMPLATE), FALSE);
++  if ((XhcDequeue & (~0x0FULL)) != (PhyAddr & (~0x0FULL))) {
++    XhcWriteRuntimeReg (Xhc, XHC_ERDP_OFFSET, XHC_LOW_32BIT (PhyAddr) | BIT3);
++    XhcWriteRuntimeReg (Xhc, XHC_ERDP_OFFSET + 4, XHC_HIGH_32BIT (PhyAddr));
++  }
+ }
+ 
+ /**
+@@ -2736,8 +2825,7 @@ XhcDisableSlotCmd (
+                              (TRB_TEMPLATE **)(UINTN)&EvtTrb
+                              );
+   if (EFI_ERROR (Status) || (EvtTrb == NULL)) {
+-    DEBUG ((DEBUG_ERROR, "XhcDisableSlotCmd: Disable Slot Command Failed, Status = %r\n", Status));
+-    return Status;
++    DEBUG ((DEBUG_ERROR, "XhcDisableSlotCmd: Disable Slot Command Failed, Status = %r (cleaning local slot state)\n", Status));
+   }
+ 
+   //
+@@ -2760,22 +2848,31 @@ XhcDisableSlotCmd (
+     }
+   }
+ 
+-  for (Index = 0; Index < Xhc->UsbDevContext[SlotId].DevDesc.NumConfigurations; Index++) {
+-    if (Xhc->UsbDevContext[SlotId].ConfDesc[Index] != NULL) {
+-      FreePool (Xhc->UsbDevContext[SlotId].ConfDesc[Index]);
++  if (Xhc->UsbDevContext[SlotId].ConfDesc != NULL) {
++    for (Index = 0; Index < Xhc->UsbDevContext[SlotId].DevDesc.NumConfigurations; Index++) {
++      if (Xhc->UsbDevContext[SlotId].ConfDesc[Index] != NULL) {
++        FreePool (Xhc->UsbDevContext[SlotId].ConfDesc[Index]);
++        Xhc->UsbDevContext[SlotId].ConfDesc[Index] = NULL;
++      }
+     }
++
++    FreePool (Xhc->UsbDevContext[SlotId].ConfDesc);
++    Xhc->UsbDevContext[SlotId].ConfDesc = NULL;
+   }
+ 
+   if (Xhc->UsbDevContext[SlotId].ActiveAlternateSetting != NULL) {
+     FreePool (Xhc->UsbDevContext[SlotId].ActiveAlternateSetting);
++    Xhc->UsbDevContext[SlotId].ActiveAlternateSetting = NULL;
+   }
+ 
+   if (Xhc->UsbDevContext[SlotId].InputContext != NULL) {
+     UsbHcFreeMem (Xhc->MemPool, Xhc->UsbDevContext[SlotId].InputContext, sizeof (INPUT_CONTEXT));
++    Xhc->UsbDevContext[SlotId].InputContext = NULL;
+   }
+ 
+   if (Xhc->UsbDevContext[SlotId].OutputContext != NULL) {
+     UsbHcFreeMem (Xhc->MemPool, Xhc->UsbDevContext[SlotId].OutputContext, sizeof (DEVICE_CONTEXT));
++    Xhc->UsbDevContext[SlotId].OutputContext = NULL;
+   }
+ 
+   //
+@@ -2849,8 +2946,7 @@ XhcDisableSlotCmd64 (
+                              (TRB_TEMPLATE **)(UINTN)&EvtTrb
+                              );
+   if (EFI_ERROR (Status) || (EvtTrb == NULL)) {
+-    DEBUG ((DEBUG_ERROR, "XhcDisableSlotCmd: Disable Slot Command Failed, Status = %r\n", Status));
+-    return Status;
++    DEBUG ((DEBUG_ERROR, "XhcDisableSlotCmd: Disable Slot Command Failed, Status = %r (cleaning local slot state)\n", Status));
+   }
+ 
+   //
+@@ -2873,22 +2969,31 @@ XhcDisableSlotCmd64 (
+     }
+   }
+ 
+-  for (Index = 0; Index < Xhc->UsbDevContext[SlotId].DevDesc.NumConfigurations; Index++) {
+-    if (Xhc->UsbDevContext[SlotId].ConfDesc[Index] != NULL) {
+-      FreePool (Xhc->UsbDevContext[SlotId].ConfDesc[Index]);
++  if (Xhc->UsbDevContext[SlotId].ConfDesc != NULL) {
++    for (Index = 0; Index < Xhc->UsbDevContext[SlotId].DevDesc.NumConfigurations; Index++) {
++      if (Xhc->UsbDevContext[SlotId].ConfDesc[Index] != NULL) {
++        FreePool (Xhc->UsbDevContext[SlotId].ConfDesc[Index]);
++        Xhc->UsbDevContext[SlotId].ConfDesc[Index] = NULL;
++      }
+     }
++
++    FreePool (Xhc->UsbDevContext[SlotId].ConfDesc);
++    Xhc->UsbDevContext[SlotId].ConfDesc = NULL;
+   }
+ 
+   if (Xhc->UsbDevContext[SlotId].ActiveAlternateSetting != NULL) {
+     FreePool (Xhc->UsbDevContext[SlotId].ActiveAlternateSetting);
++    Xhc->UsbDevContext[SlotId].ActiveAlternateSetting = NULL;
+   }
+ 
+   if (Xhc->UsbDevContext[SlotId].InputContext != NULL) {
+     UsbHcFreeMem (Xhc->MemPool, Xhc->UsbDevContext[SlotId].InputContext, sizeof (INPUT_CONTEXT_64));
++    Xhc->UsbDevContext[SlotId].InputContext = NULL;
+   }
+ 
+   if (Xhc->UsbDevContext[SlotId].OutputContext != NULL) {
+     UsbHcFreeMem (Xhc->MemPool, Xhc->UsbDevContext[SlotId].OutputContext, sizeof (DEVICE_CONTEXT_64));
++    Xhc->UsbDevContext[SlotId].OutputContext = NULL;
+   }
+ 
+   //
+@@ -3078,15 +3183,64 @@ XhcInitializeEndpointContext (
+           InputContext->EP[Dci-1].EPType = ED_INTERRUPT_OUT;
+         }
+ 
+-        InputContext->EP[Dci-1].AverageTRBLength = 0x1000;
+-        InputContext->EP[Dci-1].MaxESITPayload   = EpDesc->MaxPacketSize;
+-        InputContext->EP[Dci-1].Interval         = CalculateInterval (USB_ENDPOINT_INTERRUPT, DeviceSpeed, EpDesc->Interval);
+-
+-        if ((DeviceSpeed == EFI_USB_SPEED_HIGH) || (DeviceSpeed == EFI_USB_SPEED_SUPER)) {
+-          InputContext->EP[Dci-1].AverageTRBLength = 0x1000;
+-          InputContext->EP[Dci-1].MaxESITPayload   = 0x0002;
+-          InputContext->EP[Dci-1].MaxBurstSize     = 0x0;
++        {
++          UINT16   Mps       = EpDesc->MaxPacketSize & 0x7FFU;
++          UINT8    AddTx     = (DeviceSpeed == EFI_USB_SPEED_HIGH) ? (UINT8)((EpDesc->MaxPacketSize >> 11) & 0x3U) : 0;
++          UINT32   Pkts      = 1;
++          UINT32   CsCount   = 0;
++          UINT32   BurstMode = 0;
++          UINT32   Offset    = 0;
++          UINT32   Repeat    = 0;
++          BOOLEAN  IsTtEp    = (InputContext->Slot.TTHubSlotId != 0) &&
++                               ((DeviceSpeed == EFI_USB_SPEED_LOW) || (DeviceSpeed == EFI_USB_SPEED_FULL));
++
++          if (Mps == 0) {
++            Mps = 8;
++          }
++
++          InputContext->EP[Dci-1].MaxPacketSize    = Mps;
++          InputContext->EP[Dci-1].MaxBurstSize     = AddTx;
++          InputContext->EP[Dci-1].AverageTRBLength = (Mps < 1024) ? Mps : 1024;
++          InputContext->EP[Dci-1].MaxESITPayload   = (UINT16)(Mps * (AddTx + 1));
++          InputContext->EP[Dci-1].Interval         = CalculateInterval (USB_ENDPOINT_INTERRUPT, DeviceSpeed, EpDesc->Interval);
+           InputContext->EP[Dci-1].CErr             = 3;
++
++          //
++          // MediaTek xHCI (xhci-mtk-sch.c) requires vendor periodic scheduler fields
++          // in ENDPOINT_CONTEXT RsvdZ5 (reserved[0]) and RsvdZ6 (reserved[1]):
++          //   RsvdZ5 = EP_BPKTS(pkts) | EP_BCSCOUNT(cs_count) | EP_BBM(burst_mode)
++          //   RsvdZ6 = EP_BOFFSET(offset) | EP_BREPEAT(repeat)
++          // Without EP_BPKTS >= 1, MT6899 SSUSB xHCI never schedules Interrupt IN packets.
++          //
++          if (DeviceSpeed == EFI_USB_SPEED_SUPER) {
++            BurstMode = 1;
++            Pkts      = (UINT32)(AddTx + 1);
++          } else if (DeviceSpeed == EFI_USB_SPEED_HIGH) {
++            Pkts = (UINT32)(AddTx + 1);
++          } else if (IsTtEp) {
++            // LS/FS interrupt behind HS Hub TT: clamp Interval >= 6 (8ms = 64 uFrames)
++            // and assign a distinct 1ms frame offset in frames 0..6 (avoid frame 7 / 0x38
++            // CSPLIT wrap boundary on Single-TT hubs) per (SlotId, Dci).
++            if (InputContext->EP[Dci-1].Interval < 6) {
++              InputContext->EP[Dci-1].Interval = 6;
++            }
++            Pkts    = 1;
++            CsCount = 3;
++            Offset  = (((((UINT32)(SlotId > 0 ? SlotId - 1U : 0U)) * 3U) + ((UINT32)Dci >> 1)) % 7U) * 8U;
++          } else {
++            // Direct LS/FS on root port (!need_bw_sch): xhci-mtk-sch.c mandates EP_BPKTS(1)
++            Pkts    = 1;
++            CsCount = 0;
++          }
++
++          InputContext->EP[Dci-1].RsvdZ5 = (Pkts & 0x7FU) | ((CsCount & 0x7U) << 8) | ((BurstMode & 0x1U) << 11);
++          InputContext->EP[Dci-1].RsvdZ6 = (Offset & 0x3FFFU) | ((Repeat & 0x7FFFU) << 16);
++          DEBUG ((
++            DEBUG_ERROR,
++            "[XHCI] INT EP Slot=%u Dci=%u Spd=%u MPS=%u Int=%u TT=%u MTK_DW5=0x%08x DW6=0x%08x\n",
++            SlotId, Dci, DeviceSpeed, Mps, InputContext->EP[Dci-1].Interval,
++            IsTtEp ? 1 : 0, InputContext->EP[Dci-1].RsvdZ5, InputContext->EP[Dci-1].RsvdZ6
++            ));
+         }
+ 
+         if (Xhc->UsbDevContext[SlotId].EndpointTransferRing[Dci-1] == NULL) {
+@@ -3254,15 +3408,64 @@ XhcInitializeEndpointContext64 (
+           InputContext->EP[Dci-1].EPType = ED_INTERRUPT_OUT;
+         }
+ 
+-        InputContext->EP[Dci-1].AverageTRBLength = 0x1000;
+-        InputContext->EP[Dci-1].MaxESITPayload   = EpDesc->MaxPacketSize;
+-        InputContext->EP[Dci-1].Interval         = CalculateInterval (USB_ENDPOINT_INTERRUPT, DeviceSpeed, EpDesc->Interval);
+-
+-        if ((DeviceSpeed == EFI_USB_SPEED_HIGH) || (DeviceSpeed == EFI_USB_SPEED_SUPER)) {
+-          InputContext->EP[Dci-1].AverageTRBLength = 0x1000;
+-          InputContext->EP[Dci-1].MaxESITPayload   = 0x0002;
+-          InputContext->EP[Dci-1].MaxBurstSize     = 0x0;
++        {
++          UINT16   Mps       = EpDesc->MaxPacketSize & 0x7FFU;
++          UINT8    AddTx     = (DeviceSpeed == EFI_USB_SPEED_HIGH) ? (UINT8)((EpDesc->MaxPacketSize >> 11) & 0x3U) : 0;
++          UINT32   Pkts      = 1;
++          UINT32   CsCount   = 0;
++          UINT32   BurstMode = 0;
++          UINT32   Offset    = 0;
++          UINT32   Repeat    = 0;
++          BOOLEAN  IsTtEp    = (InputContext->Slot.TTHubSlotId != 0) &&
++                               ((DeviceSpeed == EFI_USB_SPEED_LOW) || (DeviceSpeed == EFI_USB_SPEED_FULL));
++
++          if (Mps == 0) {
++            Mps = 8;
++          }
++
++          InputContext->EP[Dci-1].MaxPacketSize    = Mps;
++          InputContext->EP[Dci-1].MaxBurstSize     = AddTx;
++          InputContext->EP[Dci-1].AverageTRBLength = (Mps < 1024) ? Mps : 1024;
++          InputContext->EP[Dci-1].MaxESITPayload   = (UINT16)(Mps * (AddTx + 1));
++          InputContext->EP[Dci-1].Interval         = CalculateInterval (USB_ENDPOINT_INTERRUPT, DeviceSpeed, EpDesc->Interval);
+           InputContext->EP[Dci-1].CErr             = 3;
++
++          //
++          // MediaTek xHCI (xhci-mtk-sch.c) requires vendor periodic scheduler fields
++          // in ENDPOINT_CONTEXT RsvdZ5 (reserved[0]) and RsvdZ6 (reserved[1]):
++          //   RsvdZ5 = EP_BPKTS(pkts) | EP_BCSCOUNT(cs_count) | EP_BBM(burst_mode)
++          //   RsvdZ6 = EP_BOFFSET(offset) | EP_BREPEAT(repeat)
++          // Without EP_BPKTS >= 1, MT6899 SSUSB xHCI never schedules Interrupt IN packets.
++          //
++          if (DeviceSpeed == EFI_USB_SPEED_SUPER) {
++            BurstMode = 1;
++            Pkts      = (UINT32)(AddTx + 1);
++          } else if (DeviceSpeed == EFI_USB_SPEED_HIGH) {
++            Pkts = (UINT32)(AddTx + 1);
++          } else if (IsTtEp) {
++            // LS/FS interrupt behind HS Hub TT: clamp Interval >= 6 (8ms = 64 uFrames)
++            // and assign a distinct 1ms frame offset in frames 0..6 (avoid frame 7 / 0x38
++            // CSPLIT wrap boundary on Single-TT hubs) per (SlotId, Dci).
++            if (InputContext->EP[Dci-1].Interval < 6) {
++              InputContext->EP[Dci-1].Interval = 6;
++            }
++            Pkts    = 1;
++            CsCount = 3;
++            Offset  = (((((UINT32)(SlotId > 0 ? SlotId - 1U : 0U)) * 3U) + ((UINT32)Dci >> 1)) % 7U) * 8U;
++          } else {
++            // Direct LS/FS on root port (!need_bw_sch): xhci-mtk-sch.c mandates EP_BPKTS(1)
++            Pkts    = 1;
++            CsCount = 0;
++          }
++
++          InputContext->EP[Dci-1].RsvdZ5 = (Pkts & 0x7FU) | ((CsCount & 0x7U) << 8) | ((BurstMode & 0x1U) << 11);
++          InputContext->EP[Dci-1].RsvdZ6 = (Offset & 0x3FFFU) | ((Repeat & 0x7FFFU) << 16);
++          DEBUG ((
++            DEBUG_ERROR,
++            "[XHCI] INT EP Slot=%u Dci=%u Spd=%u MPS=%u Int=%u TT=%u MTK_DW5=0x%08x DW6=0x%08x\n",
++            SlotId, Dci, DeviceSpeed, Mps, InputContext->EP[Dci-1].Interval,
++            IsTtEp ? 1 : 0, InputContext->EP[Dci-1].RsvdZ5, InputContext->EP[Dci-1].RsvdZ6
++            ));
+         }
+ 
+         if (Xhc->UsbDevContext[SlotId].EndpointTransferRing[Dci-1] == NULL) {
+@@ -3393,7 +3596,28 @@ XhcSetConfigCmd (
+              (TRB_TEMPLATE **)(UINTN)&EvtTrb
+              );
+   if (EFI_ERROR (Status) || (EvtTrb == NULL)) {
+-    DEBUG ((DEBUG_ERROR, "XhcSetConfigCmd: Config Endpoint Failed, Status = %r\n", Status));
++    DEBUG ((DEBUG_ERROR, "XhcSetConfigCmd: Config Endpoint Failed, Status = %r; retrying standard RsvdZ5/6=0\n", Status));
++    for (UINT8 EpIdx = 0; EpIdx < 31; EpIdx++) {
++      InputContext->EP[EpIdx].RsvdZ5 = 0;
++      InputContext->EP[EpIdx].RsvdZ6 = 0;
++      if (((InputContext->EP[EpIdx].EPType == ED_INTERRUPT_IN) || (InputContext->EP[EpIdx].EPType == ED_INTERRUPT_OUT)) &&
++          ((DeviceSpeed == EFI_USB_SPEED_HIGH) || (DeviceSpeed == EFI_USB_SPEED_SUPER))) {
++        InputContext->EP[EpIdx].MaxESITPayload = 0x0002;
++        InputContext->EP[EpIdx].MaxBurstSize   = 0x0;
++      }
++    }
++    EvtTrb = NULL;
++    Status = XhcCmdTransfer (
++               Xhc,
++               (TRB_TEMPLATE *)(UINTN)&CmdTrbCfgEP,
++               XHC_GENERIC_TIMEOUT,
++               (TRB_TEMPLATE **)(UINTN)&EvtTrb
++               );
++    if (EFI_ERROR (Status) || (EvtTrb == NULL)) {
++      DEBUG ((DEBUG_ERROR, "XhcSetConfigCmd: Fallback Config Endpoint Failed, Status = %r\n", Status));
++    } else {
++      Xhc->UsbDevContext[SlotId].ActiveConfiguration = ConfigDesc->ConfigurationValue;
++    }
+   } else {
+     Xhc->UsbDevContext[SlotId].ActiveConfiguration = ConfigDesc->ConfigurationValue;
+   }
+@@ -3486,7 +3710,28 @@ XhcSetConfigCmd64 (
+              (TRB_TEMPLATE **)(UINTN)&EvtTrb
+              );
+   if (EFI_ERROR (Status) || (EvtTrb == NULL)) {
+-    DEBUG ((DEBUG_ERROR, "XhcSetConfigCmd64: Config Endpoint Failed, Status = %r\n", Status));
++    DEBUG ((DEBUG_ERROR, "XhcSetConfigCmd64: Config Endpoint Failed, Status = %r; retrying standard RsvdZ5/6=0\n", Status));
++    for (UINT8 EpIdx = 0; EpIdx < 31; EpIdx++) {
++      InputContext->EP[EpIdx].RsvdZ5 = 0;
++      InputContext->EP[EpIdx].RsvdZ6 = 0;
++      if (((InputContext->EP[EpIdx].EPType == ED_INTERRUPT_IN) || (InputContext->EP[EpIdx].EPType == ED_INTERRUPT_OUT)) &&
++          ((DeviceSpeed == EFI_USB_SPEED_HIGH) || (DeviceSpeed == EFI_USB_SPEED_SUPER))) {
++        InputContext->EP[EpIdx].MaxESITPayload = 0x0002;
++        InputContext->EP[EpIdx].MaxBurstSize   = 0x0;
++      }
++    }
++    EvtTrb = NULL;
++    Status = XhcCmdTransfer (
++               Xhc,
++               (TRB_TEMPLATE *)(UINTN)&CmdTrbCfgEP,
++               XHC_GENERIC_TIMEOUT,
++               (TRB_TEMPLATE **)(UINTN)&EvtTrb
++               );
++    if (EFI_ERROR (Status) || (EvtTrb == NULL)) {
++      DEBUG ((DEBUG_ERROR, "XhcSetConfigCmd64: Fallback Config Endpoint Failed, Status = %r\n", Status));
++    } else {
++      Xhc->UsbDevContext[SlotId].ActiveConfiguration = ConfigDesc->ConfigurationValue;
++    }
+   } else {
+     Xhc->UsbDevContext[SlotId].ActiveConfiguration = ConfigDesc->ConfigurationValue;
+   }
+diff --git a/MdeModulePkg/Bus/Scsi/ScsiDiskDxe/ScsiDisk.c b/MdeModulePkg/Bus/Scsi/ScsiDiskDxe/ScsiDisk.c
+index 78fc520..d0b088f 100644
+--- a/MdeModulePkg/Bus/Scsi/ScsiDiskDxe/ScsiDisk.c
++++ b/MdeModulePkg/Bus/Scsi/ScsiDiskDxe/ScsiDisk.c
+@@ -217,20 +217,49 @@ IsWriteProtected (
+   EFI_SCSI_IO_SCSI_REQUEST_PACKET  CommandPacket;
+   UINT8                            Cdb[6];
+   UINT8                            DataBuffer[64];
++  UINT32                           BufferLength;
++  UINT8                            HostAdapterStatus;
++  UINT8                            TargetStatus;
++  UINT8                            SenseDataLength;
+ 
+   if ((ScsiDiskDevice == NULL) || (ScsiDiskDevice->ScsiIo == NULL) || (WriteProtectionEnabled == NULL)) {
+     return EFI_INVALID_PARAMETER;
+   }
+ 
++  // Initialize output parameter to default value
++  *WriteProtectionEnabled = FALSE;
++
+   //
+-  // Initialize SCSI REQUEST_PACKET and 6-byte Cdb
++  // Try MODE SENSE(10) first (UFS targets do not support MODE SENSE(6)).
++  //
++  ZeroMem (DataBuffer, sizeof (DataBuffer));
++  BufferLength    = sizeof (DataBuffer);
++  SenseDataLength = 0;
++  Status          = ScsiModeSense10Command (
++                      ScsiDiskDevice->ScsiIo,
++                      SCSI_DISK_TIMEOUT,
++                      NULL,
++                      &SenseDataLength,
++                      &HostAdapterStatus,
++                      &TargetStatus,
++                      DataBuffer,
++                      &BufferLength,
++                      1,
++                      0,
++                      ATA_PAGE_CODE_RETURN_ALL_PAGES
++                      );
++  if (!EFI_ERROR (Status) && (TargetStatus == EFI_EXT_SCSI_STATUS_TARGET_GOOD) && (BufferLength >= 4)) {
++    // Mode Parameter Header(10) byte 3 bit 7 is WP (Write Protect).
++    *WriteProtectionEnabled = (DataBuffer[3] & BIT7) != 0;
++    return EFI_SUCCESS;
++  }
++
++  //
++  // Fallback to MODE SENSE(6) for legacy SCSI/ATAPI targets.
+   //
+   ZeroMem (&CommandPacket, sizeof (CommandPacket));
+   ZeroMem (Cdb, sizeof (Cdb));
+ 
+-  // Initialize output parameter to default value
+-  *WriteProtectionEnabled = FALSE;
+-
+   Cdb[0] = ATA_CMD_MODE_SENSE6;
+   Cdb[1] = BIT3;                         // Setting the bit for Disable Block Descriptor
+   Cdb[2] = ATA_PAGE_CODE_RETURN_ALL_PAGES;
+@@ -337,7 +366,7 @@ ScsiDiskDriverBindingStart (
+   ScsiDiskDevice->UnmapInfo.MaxBlkDespCnt           = 1;
+   ScsiDiskDevice->BlockLimitsVpdSupported           = FALSE;
+   ScsiDiskDevice->Handle                            = Controller;
+-  ScsiDiskDevice->FuaMode                           = TRUE;
++  ScsiDiskDevice->FuaMode                           = FALSE;
+   InitializeListHead (&ScsiDiskDevice->AsyncTaskQueue);
+ 
+   ScsiIo->GetDeviceType (ScsiIo, &(ScsiDiskDevice->DeviceType));
+@@ -3647,7 +3676,7 @@ ScsiDiskReadSectors (
+       }
+ 
+       if (!NeedRetry) {
+-        return EFI_DEVICE_ERROR;
++        return (Status == EFI_WRITE_PROTECTED) ? EFI_WRITE_PROTECTED : EFI_DEVICE_ERROR;
+       }
+ 
+       //
+@@ -3811,7 +3840,7 @@ ScsiDiskWriteSectors (
+       }
+ 
+       if (!NeedRetry) {
+-        return EFI_DEVICE_ERROR;
++        return (Status == EFI_WRITE_PROTECTED) ? EFI_WRITE_PROTECTED : EFI_DEVICE_ERROR;
+       }
+ 
+       //
+@@ -4496,7 +4525,7 @@ ScsiDiskFuaMode (
+     WriteCaching = FALSE;
+   }
+ 
+-  ScsiDiskDevice->FuaMode = DpoFua || WriteCaching;
++  ScsiDiskDevice->FuaMode = DpoFua && WriteCaching;
+ 
+   return EFI_SUCCESS;
+ }
+@@ -4532,6 +4561,13 @@ ScsiDiskWrite10 (
+   UINT8       HostAdapterStatus;
+   UINT8       TargetStatus;
+   UINTN       Action;
++  BOOLEAN     RetriedNoFua;
++  UINT32      OrigSectorCount;
++  UINT32      OrigDataLength;
++
++  RetriedNoFua    = FALSE;
++  OrigSectorCount = SectorCount;
++  OrigDataLength  = *DataLength;
+ 
+   //
+   // Implement a backoff algorithm to resolve some compatibility issues that
+@@ -4598,6 +4634,30 @@ BackOff:
+ 
+   if ((TargetStatus == EFI_EXT_SCSI_STATUS_TARGET_CHECK_CONDITION) || (EFI_ERROR (ReturnStatus))) {
+     DEBUG ((DEBUG_ERROR, "ScsiDiskWrite10: Check Condition happened!\n"));
++    if ((TargetStatus == EFI_EXT_SCSI_STATUS_TARGET_CHECK_CONDITION) &&
++        (SenseDataLength >= sizeof (EFI_SCSI_SENSE_DATA)) &&
++        (ScsiDiskDevice->SenseData != NULL) &&
++        (ScsiDiskDevice->SenseData->Sense_Key == EFI_SCSI_SK_DATA_PROTECT))
++    {
++      DEBUG ((
++        DEBUG_ERROR,
++        "ScsiDiskWrite10: DATA PROTECT (Sense 07/%02x/%02x) -> EFI_WRITE_PROTECTED\n",
++        ScsiDiskDevice->SenseData->Addnl_Sense_Code,
++        ScsiDiskDevice->SenseData->Addnl_Sense_Code_Qualifier
++        ));
++      *NeedRetry = FALSE;
++      return EFI_WRITE_PROTECTED;
++    }
++
++    if (ScsiDiskDevice->FuaMode && !RetriedNoFua) {
++      DEBUG ((DEBUG_WARN, "ScsiDiskWrite10: retrying with FuaMode=FALSE\n"));
++      ScsiDiskDevice->FuaMode = FALSE;
++      RetriedNoFua            = TRUE;
++      SectorCount             = OrigSectorCount;
++      *DataLength             = OrigDataLength;
++      goto BackOff;
++    }
++
+     DetectMediaParsingSenseKeys (ScsiDiskDevice, ScsiDiskDevice->SenseData, SenseDataLength / sizeof (EFI_SCSI_SENSE_DATA), &Action);
+     if (Action == ACTION_RETRY_COMMAND_LATER) {
+       *NeedRetry = TRUE;
+@@ -4780,6 +4840,13 @@ ScsiDiskWrite16 (
+   UINT8       HostAdapterStatus;
+   UINT8       TargetStatus;
+   UINTN       Action;
++  BOOLEAN     RetriedNoFua;
++  UINT32      OrigSectorCount;
++  UINT32      OrigDataLength;
++
++  RetriedNoFua    = FALSE;
++  OrigSectorCount = SectorCount;
++  OrigDataLength  = *DataLength;
+ 
+   //
+   // Implement a backoff algorithm to resolve some compatibility issues that
+@@ -4846,6 +4913,30 @@ BackOff:
+ 
+   if ((TargetStatus == EFI_EXT_SCSI_STATUS_TARGET_CHECK_CONDITION) || (EFI_ERROR (ReturnStatus))) {
+     DEBUG ((DEBUG_ERROR, "ScsiDiskWrite16: Check Condition happened!\n"));
++    if ((TargetStatus == EFI_EXT_SCSI_STATUS_TARGET_CHECK_CONDITION) &&
++        (SenseDataLength >= sizeof (EFI_SCSI_SENSE_DATA)) &&
++        (ScsiDiskDevice->SenseData != NULL) &&
++        (ScsiDiskDevice->SenseData->Sense_Key == EFI_SCSI_SK_DATA_PROTECT))
++    {
++      DEBUG ((
++        DEBUG_ERROR,
++        "ScsiDiskWrite16: DATA PROTECT (Sense 07/%02x/%02x) -> EFI_WRITE_PROTECTED\n",
++        ScsiDiskDevice->SenseData->Addnl_Sense_Code,
++        ScsiDiskDevice->SenseData->Addnl_Sense_Code_Qualifier
++        ));
++      *NeedRetry = FALSE;
++      return EFI_WRITE_PROTECTED;
++    }
++
++    if (ScsiDiskDevice->FuaMode && !RetriedNoFua) {
++      DEBUG ((DEBUG_WARN, "ScsiDiskWrite16: retrying with FuaMode=FALSE\n"));
++      ScsiDiskDevice->FuaMode = FALSE;
++      RetriedNoFua            = TRUE;
++      SectorCount             = OrigSectorCount;
++      *DataLength             = OrigDataLength;
++      goto BackOff;
++    }
++
+     DetectMediaParsingSenseKeys (ScsiDiskDevice, ScsiDiskDevice->SenseData, SenseDataLength / sizeof (EFI_SCSI_SENSE_DATA), &Action);
+     if (Action == ACTION_RETRY_COMMAND_LATER) {
+       *NeedRetry = TRUE;
+diff --git a/MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThru.c b/MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThru.c
+index 14fc5e6..3020044 100644
+--- a/MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThru.c
++++ b/MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThru.c
+@@ -848,7 +848,7 @@ UfsPassThruDriverBindingStart (
+   Private   = NULL;
+   UfsHcBase = 0;
+ 
+-  DEBUG ((DEBUG_INFO, "==UfsPassThru Start== Controller = %x\n", Controller));
++  DEBUG ((EFI_D_ERROR, "\n[UFS] ==UfsPassThru Start== Controller = %p\n", Controller));
+ 
+   Status = gBS->OpenProtocol (
+                   Controller,
+@@ -912,9 +912,11 @@ UfsPassThruDriverBindingStart (
+   //
+   Status = UfsControllerInit (Private);
+   if (EFI_ERROR (Status)) {
+-    DEBUG ((DEBUG_ERROR, "Ufs Host Controller Initialization Error, Status = %r\n", Status));
++    DEBUG ((DEBUG_ERROR, "[UFS] ControllerInit Error, Status = %r\n", Status));
++    gBS->Stall (5000000);
+     goto Error;
+   }
++  DEBUG ((DEBUG_ERROR, "[UFS] ControllerInit SUCCESS!\n"));
+ 
+   //
+   // UFS 2.0 spec Section 13.1.3.3:
+@@ -923,15 +925,19 @@ UfsPassThruDriverBindingStart (
+   //
+   Status = UfsExecNopCmds (Private);
+   if (EFI_ERROR (Status)) {
+-    DEBUG ((DEBUG_ERROR, "Ufs Sending NOP IN command Error, Status = %r\n", Status));
++    DEBUG ((DEBUG_ERROR, "[UFS] ExecNopCmds Error, Status = %r\n", Status));
++    gBS->Stall (5000000);
+     goto Error;
+   }
++  DEBUG ((DEBUG_ERROR, "[UFS] ExecNopCmds SUCCESS!\n"));
+ 
+   Status = UfsFinishDeviceInitialization (Private);
+   if (EFI_ERROR (Status)) {
+-    DEBUG ((DEBUG_ERROR, "Device failed to finish initialization, Status = %r\n", Status));
++    DEBUG ((DEBUG_ERROR, "[UFS] FinishDeviceInitialization Error, Status = %r\n", Status));
++    gBS->Stall (5000000);
+     goto Error;
+   }
++  DEBUG ((DEBUG_ERROR, "[UFS] FinishDeviceInit SUCCESS!\n"));
+ 
+   if ((mUfsHcPlatform != NULL) &&
+       ((mUfsHcPlatform->RefClkFreq == EdkiiUfsCardRefClkFreq19p2Mhz) ||
+@@ -1002,11 +1008,25 @@ UfsPassThruDriverBindingStart (
+     }
+ 
+     if (UnitDescriptor.LunEn == 0x1) {
+-      DEBUG ((DEBUG_INFO, "UFS LUN %X is enabled\n", Index));
++      DEBUG ((DEBUG_ERROR, "[UFS] LUN %u enabled (LunWriteProt=%u)\n", Index, UnitDescriptor.LunWriteProt));
+       Private->Luns.BitMask |= (BIT0 << Index);
+     }
+   }
+ 
++  // Fallback: LUN 0 is always the primary user storage on UFS devices
++  if ((Private->Luns.BitMask & 0xFF) == 0) {
++    DEBUG ((DEBUG_WARN, "UFS: No standard LUNs detected from descriptors, forcing LUN 0 active\n"));
++    Private->Luns.BitMask |= BIT0;
++  }
++
++  {
++    UINT8  PowWpEn  = 0;
++    UINT8  PermWpEn = 0;
++    UfsRwFlags (Private, TRUE, UfsFlagPowerOnWpEn, &PowWpEn);
++    UfsRwFlags (Private, TRUE, UfsFlagPermWpEn, &PermWpEn);
++    DEBUG ((DEBUG_ERROR, "[UFS] Flags: fPowerOnWPEn=%u fPermanentWPEn=%u\n", PowWpEn, PermWpEn));
++  }
++
+   //
+   // Check if RPMB WLUN is supported and set corresponding bit mask.
+   //
+@@ -1055,10 +1075,13 @@ UfsPassThruDriverBindingStart (
+                   );
+   // MU_CHANGE [END]
+   ASSERT_EFI_ERROR (Status);
++  DEBUG ((EFI_D_ERROR, "[UFS] ExtScsiPassThru installed successfully: %r (LUN mask: 0x%X)\n", Status, Private->Luns.BitMask));
+ 
+   return EFI_SUCCESS;
+ 
+ Error:
++  DEBUG ((EFI_D_ERROR, "\n[UFS] UfsPassThruDriverBindingStart FAILED! Status = %r\n", Status));
++  gBS->Stall (5000000);
+   if (Private != NULL) {
+     if (Private->TmrlMapping != NULL) {
+       UfsHc->Unmap (UfsHc, Private->TmrlMapping);
+diff --git a/MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThruHci.c b/MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThruHci.c
+index c1b71ff..7e65e0c 100644
+--- a/MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThruHci.c
++++ b/MdeModulePkg/Bus/Ufs/UfsPassThruDxe/UfsPassThruHci.c
+@@ -346,14 +346,15 @@ UfsInitCommandUpiu (
+   ASSERT ((Command != NULL) && (Cdb != NULL));
+ 
+   //
+-  // Task attribute is hard-coded to Ordered.
++  // Use SIMPLE task attribute (00b) matching Linux ufshcd and Windows storufs.sys.
++  // UFS 4.0 targets (e.g. KIOXIA on MT6899) can reject ORDERED (BIT0) commands with Target Failure.
+   //
+   if (DataDirection == UfsDataIn) {
+-    Flags = BIT0 | BIT6;
++    Flags = BIT6;
+   } else if (DataDirection == UfsDataOut) {
+-    Flags = BIT0 | BIT5;
++    Flags = BIT5;
+   } else {
+-    Flags = BIT0;
++    Flags = 0;
+   }
+ 
+   //
+@@ -539,8 +540,9 @@ UfsCreateScsiCommandDesc (
+   //
+   // Fill UTP_TRD associated fields
+   // NOTE: Some UFS host controllers request the Response UPIU and the Physical Region Description Table
+-  // *MUST* be located at a 64-bit aligned boundary.
++  // *MUST* be located at a 64-bit aligned boundary. Zero all 32 bytes first (CE/CCI/DUN fields).
+   //
++  ZeroMem (Trd, sizeof (UTP_TRD));
+   Trd->Int    = UFS_INTERRUPT_COMMAND;
+   Trd->Dd     = DataDirection;
+   Trd->Ct     = UFS_STORAGE_COMMAND_TYPE;
+@@ -775,6 +777,13 @@ UfsStartExecCmd (
+     }
+   }
+ 
++  //
++  // Flush all CPU data caches so UFS DMA controller reads fresh descriptors from physical DRAM
++  //
++  if ((Private->UfsHostController != NULL) && (Private->UfsHostController->Flush != NULL)) {
++    Private->UfsHostController->Flush (Private->UfsHostController);
++  }
++
+   Status = UfsMmioWrite32 (Private, UFS_HC_UTRLDBR_OFFSET, BIT0 << Slot);
+   if (EFI_ERROR (Status)) {
+     return Status;
+@@ -948,6 +957,13 @@ UfsSendDmRequestRetry (
+     goto Exit;
+   }
+ 
++  //
++  // Invalidate CPU caches to ensure fresh response data from physical DRAM
++  //
++  if ((Private->UfsHostController != NULL) && (Private->UfsHostController->Flush != NULL)) {
++    Private->UfsHostController->Flush (Private->UfsHostController);
++  }
++
+   if ((Trd->Ocs != 0) || (QueryResp->QueryResp != UfsUtpQueryResponseSuccess)) {
+     DEBUG ((DEBUG_ERROR, "Failed to send query request, OCS = %X, QueryResp = %X\n", Trd->Ocs, QueryResp->QueryResp));
+     DumpQueryResponseResult (QueryResp->QueryResp);
+@@ -1302,6 +1318,13 @@ UfsExecNopCmds (
+     goto Exit;
+   }
+ 
++  //
++  // Invalidate CPU caches to ensure fresh response data from physical DRAM
++  //
++  if ((Private->UfsHostController != NULL) && (Private->UfsHostController->Flush != NULL)) {
++    Private->UfsHostController->Flush (Private->UfsHostController);
++  }
++
+   if (NopInUpiu->Resp != 0) {
+     Status = EFI_DEVICE_ERROR;
+   } else {
+@@ -1579,6 +1602,13 @@ UfsExecScsiCmds (
+     goto Exit;
+   }
+ 
++  //
++  // Invalidate CPU caches to ensure fresh response data from physical DRAM
++  //
++  if ((Private->UfsHostController != NULL) && (Private->UfsHostController->Flush != NULL)) {
++    Private->UfsHostController->Flush (Private->UfsHostController);
++  }
++
+   //
+   // Get sense data if exists
+   //
+@@ -1603,6 +1633,41 @@ UfsExecScsiCmds (
+   // Check the transfer request result.
+   //
+   Packet->TargetStatus = Response->Status;
++  if ((Response->Response != 0) || (TransReq->Trd->Ocs != 0) || (Response->Status == 0x02)) {
++    UINT32  IsVal = 0;
++    UINT32  ReqLen = (Packet->DataDirection == EFI_EXT_SCSI_DATA_DIRECTION_READ) ?
++                     Packet->InTransferLength : Packet->OutTransferLength;
++    UINT8   SenseKey = (SenseDataLen >= 3) ? (Response->SenseData[2] & 0x0F) : 0;
++    UINT8   Asc      = (SenseDataLen >= 13) ? Response->SenseData[12] : 0;
++    UINT8   Ascq     = (SenseDataLen >= 14) ? Response->SenseData[13] : 0;
++    UINT32  CdbLba   = 0;
++
++    if ((Packet->CdbLength >= 6) && (Packet->Cdb != NULL)) {
++      UINT8  *C = (UINT8 *)Packet->Cdb;
++      CdbLba = ((UINT32)C[2] << 24) | ((UINT32)C[3] << 16) | ((UINT32)C[4] << 8) | (UINT32)C[5];
++    }
++
++    UfsMmioRead32 (Private, UFS_HC_IS_OFFSET, &IsVal);
++    DEBUG ((
++      DEBUG_ERROR,
++      "[UFS] SCSI err: Lun=0x%02x Cdb=%02x %02x Lba=0x%08x Dir=%u Len=%u OCS=0x%02x Resp=0x%02x Stat=0x%02x Sense=%u/%02x/%02x (SLen=%u) IS=0x%08x\n",
++      Lun,
++      (Packet->CdbLength > 0 && Packet->Cdb != NULL) ? ((UINT8 *)Packet->Cdb)[0] : 0,
++      (Packet->CdbLength > 1 && Packet->Cdb != NULL) ? ((UINT8 *)Packet->Cdb)[1] : 0,
++      CdbLba,
++      Packet->DataDirection,
++      ReqLen,
++      TransReq->Trd->Ocs,
++      Response->Response,
++      Response->Status,
++      SenseKey,
++      Asc,
++      Ascq,
++      SenseDataLen,
++      IsVal
++      ));
++  }
++
+   if (Response->Response != 0) {
+     DEBUG ((DEBUG_ERROR, "UfsExecScsiCmds() fails with Target Failure\n"));
+     Status = EFI_DEVICE_ERROR;
+@@ -1837,6 +1902,7 @@ UfsAllocateAlignCommonBuffer (
+   }
+ 
+   ZeroMem (*CmdDescHost, EFI_PAGES_TO_SIZE (EFI_SIZE_TO_PAGES (Size)));
++  UfsHc->Flush (UfsHc);
+   return EFI_SUCCESS;
+ }
+ 
+@@ -1865,40 +1931,32 @@ UfsEnableHostController (
+     }
+   }
+ 
+-  if ((mUfsHcPlatform == NULL) ||
+-      ((mUfsHcPlatform->Version >= 3) && !mUfsHcPlatform->SkipHceReenable))
++  Status = UfsMmioRead32 (Private, UFS_HC_ENABLE_OFFSET, &Data);
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
++
++  if ((Data & UFS_HC_HCE_EN) == 0) {
++    // If HCE is not set, we MUST set it to enable the controller!
++    DEBUG ((DEBUG_ERROR, "[UFS] HCE is 0! Enabling UFS host controller...\n"));
++    Status = UfsMmioWrite32 (Private, UFS_HC_ENABLE_OFFSET, UFS_HC_HCE_EN);
++    if (EFI_ERROR (Status)) {
++      return Status;
++    }
++  } else if ((mUfsHcPlatform == NULL) ||
++             ((mUfsHcPlatform->Version >= 3) && !mUfsHcPlatform->SkipHceReenable))
+   {
+-    //
+-    // UFS 2.0 spec section 7.1.1 - Host Controller Initialization
+-    //
+-    // Reinitialize the UFS host controller if HCE bit of HC register is set.
+-    //
+-    Status = UfsMmioRead32 (Private, UFS_HC_ENABLE_OFFSET, &Data);
++    // Re-enable cycle requested
++    Status = UfsMmioWrite32 (Private, UFS_HC_ENABLE_OFFSET, 0);
+     if (EFI_ERROR (Status)) {
+       return Status;
+     }
+ 
+-    if ((Data & UFS_HC_HCE_EN) == UFS_HC_HCE_EN) {
+-      //
+-      // Write a 0 to the HCE register at first to disable the host controller.
+-      //
+-      Status = UfsMmioWrite32 (Private, UFS_HC_ENABLE_OFFSET, 0);
+-      if (EFI_ERROR (Status)) {
+-        return Status;
+-      }
+-
+-      //
+-      // Wait until HCE is read as '0' before continuing.
+-      //
+-      Status = UfsWaitMemSet (Private, UFS_HC_ENABLE_OFFSET, UFS_HC_HCE_EN, 0, UFS_TIMEOUT);
+-      if (EFI_ERROR (Status)) {
+-        return EFI_DEVICE_ERROR;
+-      }
++    Status = UfsWaitMemSet (Private, UFS_HC_ENABLE_OFFSET, UFS_HC_HCE_EN, 0, UFS_TIMEOUT);
++    if (EFI_ERROR (Status)) {
++      return EFI_DEVICE_ERROR;
+     }
+ 
+-    //
+-    // Write a 1 to the HCE register to enable the UFS host controller.
+-    //
+     Status = UfsMmioWrite32 (Private, UFS_HC_ENABLE_OFFSET, UFS_HC_HCE_EN);
+     if (EFI_ERROR (Status)) {
+       return Status;
+@@ -1910,6 +1968,7 @@ UfsEnableHostController (
+   //
+   Status = UfsWaitMemSet (Private, UFS_HC_ENABLE_OFFSET, UFS_HC_HCE_EN, UFS_HC_HCE_EN, UFS_TIMEOUT);
+   if (EFI_ERROR (Status)) {
++    DEBUG ((DEBUG_ERROR, "[UFS] Wait HCE==1 TIMEOUT! Status = %r\n", Status));
+     return EFI_DEVICE_ERROR;
+   }
+ 
+@@ -1953,21 +2012,29 @@ UfsDeviceDetection (
+   }
+ 
+   if ((mUfsHcPlatform != NULL) && (mUfsHcPlatform->Version >= 3) && mUfsHcPlatform->SkipLinkStartup) {
++    DEBUG ((DEBUG_ERROR, "[UFS] Device Detection: LinkStartup skipped\n"));
+     return EFI_SUCCESS;
+   }
+ 
+   //
+   // Start UFS device detection.
+-  // Try up to 3 times for establishing data link with device.
++  // Try up to 5 times for establishing data link with device.
+   //
+-  for (Retry = 0; Retry < 3; Retry++) {
++  for (Retry = 0; Retry < 5; Retry++) {
++    DEBUG ((DEBUG_ERROR, "[UFS] DeviceDetection: Attempt %d/5 starting DME LinkStartup...\n", Retry + 1));
++
++    // Clear any pending ULSS interrupt status bit before executing command
++    UfsMmioWrite32 (Private, UFS_HC_IS_OFFSET, UFS_HC_IS_ULSS);
++
+     LinkStartupCommand.Opcode = UfsUicDmeLinkStartup;
+     LinkStartupCommand.Arg1   = 0;
+     LinkStartupCommand.Arg2   = 0;
+     LinkStartupCommand.Arg3   = 0;
+     Status                    = UfsExecUicCommands (Private, &LinkStartupCommand);
+     if (EFI_ERROR (Status)) {
+-      return EFI_DEVICE_ERROR;
++      DEBUG ((DEBUG_ERROR, "[UFS] UfsExecUicCommands(LinkStartup) failed: %r\n", Status));
++      gBS->Stall (10000);
++      continue;
+     }
+ 
+     Status = UfsMmioRead32 (Private, UFS_HC_STATUS_OFFSET, &Data);
+@@ -1975,16 +2042,34 @@ UfsDeviceDetection (
+       return EFI_DEVICE_ERROR;
+     }
+ 
++    DEBUG ((DEBUG_ERROR, "[UFS] Post-LinkStartup HCS = 0x%X (DP=%d)\n", Data, Data & UFS_HC_HCS_DP));
++
+     if ((Data & UFS_HC_HCS_DP) == 0) {
++      DEBUG ((DEBUG_ERROR, "[UFS] Waiting for IS.ULSS...\n"));
+       Status = UfsWaitMemSet (Private, UFS_HC_IS_OFFSET, UFS_HC_IS_ULSS, UFS_HC_IS_ULSS, UFS_TIMEOUT);
+       if (EFI_ERROR (Status)) {
+-        return EFI_DEVICE_ERROR;
++        DEBUG ((DEBUG_ERROR, "[UFS] Wait IS.ULSS timeout! Status = %r\n", Status));
++        gBS->Stall (20000);
++        continue;
++      }
++
++      // Clear ULSS bit
++      UfsMmioWrite32 (Private, UFS_HC_IS_OFFSET, UFS_HC_IS_ULSS);
++
++      // Re-read HCS to see if DP bit turned 1
++      Status = UfsMmioRead32 (Private, UFS_HC_STATUS_OFFSET, &Data);
++      DEBUG ((DEBUG_ERROR, "[UFS] After ULSS, HCS = 0x%X (DP=%d)\n", Data, Data & UFS_HC_HCS_DP));
++      if (!EFI_ERROR (Status) && ((Data & UFS_HC_HCS_DP) != 0)) {
++        DEBUG ((DEBUG_ERROR, "[UFS] LinkStartup SUCCESS: DP=1!\n"));
++        return EFI_SUCCESS;
+       }
+     } else {
++      DEBUG ((DEBUG_ERROR, "[UFS] LinkStartup SUCCESS: DP=1!\n"));
+       return EFI_SUCCESS;
+     }
+   }
+ 
++  DEBUG ((DEBUG_ERROR, "[UFS] DeviceDetection FAILED after all retries! HCS = 0x%X\n", Data));
+   return EFI_NOT_FOUND;
+ }
+ 
+@@ -2024,6 +2109,15 @@ UfsInitTaskManagementRequestList (
+     return Status;
+   }
+ 
++  //
++  // JEDEC UFS HCI Requirement: Ensure UTMRLRSR is stopped before writing Base Address
++  //
++  Status = UfsMmioWrite32 (Private, UFS_HC_UTMRLRSR_OFFSET, 0);
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
++  UfsWaitMemSet (Private, UFS_HC_UTMRLRSR_OFFSET, UFS_HC_UTMRLRSR, 0, UFS_TIMEOUT);
++
+   //
+   // Program the UTP Task Management Request List Base Address and UTP Task Management
+   // Request List Base Address with a 64-bit address allocated at step 6.
+@@ -2041,6 +2135,9 @@ UfsInitTaskManagementRequestList (
+   Private->UtpTmrlBase = CmdDescHost;
+   Private->Nutmrs      = Nutmrs;
+   Private->TmrlMapping = CmdDescMapping;
++  if ((Private->UfsHostController != NULL) && (Private->UfsHostController->Flush != NULL)) {
++    Private->UfsHostController->Flush (Private->UfsHostController);
++  }
+ 
+   //
+   // Enable the UTP Task Management Request List by setting the UTP Task Management
+@@ -2090,6 +2187,15 @@ UfsInitTransferRequestList (
+     return Status;
+   }
+ 
++  //
++  // JEDEC UFS HCI Requirement: Ensure UTRLRSR is stopped before writing Base Address
++  //
++  Status = UfsMmioWrite32 (Private, UFS_HC_UTRLRSR_OFFSET, 0);
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
++  UfsWaitMemSet (Private, UFS_HC_UTRLRSR_OFFSET, UFS_HC_UTRLRSR, 0, UFS_TIMEOUT);
++
+   //
+   // Program the UTP Transfer Request List Base Address and UTP Transfer Request List
+   // Base Address with a 64-bit address allocated at step 8.
+@@ -2107,6 +2213,9 @@ UfsInitTransferRequestList (
+   Private->UtpTrlBase = CmdDescHost;
+   Private->Nutrs      = Nutrs;
+   Private->TrlMapping = CmdDescMapping;
++  if ((Private->UfsHostController != NULL) && (Private->UfsHostController->Flush != NULL)) {
++    Private->UfsHostController->Flush (Private->UfsHostController);
++  }
+ 
+   //
+   // Enable the UTP Transfer Request List by setting the UTP Transfer Request List
+@@ -2136,31 +2245,43 @@ UfsControllerInit (
+ {
+   EFI_STATUS  Status;
+ 
++  DEBUG ((DEBUG_ERROR, "[UFS] Step 1: UfsEnableHostController...\n"));
+   Status = UfsEnableHostController (Private);
+   if (EFI_ERROR (Status)) {
+-    DEBUG ((DEBUG_ERROR, "UfsControllerInit: Enable Host Controller Fails, Status = %r\n", Status));
++    DEBUG ((DEBUG_ERROR, "[UFS] Step 1 FAILED: Enable Host Controller, Status = %r\n", Status));
++    gBS->Stall (5000000);
+     return Status;
+   }
++  DEBUG ((DEBUG_ERROR, "[UFS] Step 1 SUCCESS: Host Controller Enabled\n"));
+ 
++  DEBUG ((DEBUG_ERROR, "[UFS] Step 2: UfsDeviceDetection...\n"));
+   Status = UfsDeviceDetection (Private);
+   if (EFI_ERROR (Status)) {
+-    DEBUG ((DEBUG_ERROR, "UfsControllerInit: Device Detection Fails, Status = %r\n", Status));
++    DEBUG ((DEBUG_ERROR, "[UFS] Step 2 FAILED: Device Detection, Status = %r\n", Status));
++    gBS->Stall (5000000);
+     return Status;
+   }
++  DEBUG ((DEBUG_ERROR, "[UFS] Step 2 SUCCESS: Device Detected\n"));
+ 
++  DEBUG ((DEBUG_ERROR, "[UFS] Step 3: UfsInitTaskManagementRequestList...\n"));
+   Status = UfsInitTaskManagementRequestList (Private);
+   if (EFI_ERROR (Status)) {
+-    DEBUG ((DEBUG_ERROR, "UfsControllerInit: Task management list initialization Fails, Status = %r\n", Status));
++    DEBUG ((DEBUG_ERROR, "[UFS] Step 3 FAILED: TMRL Init, Status = %r\n", Status));
++    gBS->Stall (5000000);
+     return Status;
+   }
++  DEBUG ((DEBUG_ERROR, "[UFS] Step 3 SUCCESS: TMRL Initialized\n"));
+ 
++  DEBUG ((DEBUG_ERROR, "[UFS] Step 4: UfsInitTransferRequestList...\n"));
+   Status = UfsInitTransferRequestList (Private);
+   if (EFI_ERROR (Status)) {
+-    DEBUG ((DEBUG_ERROR, "UfsControllerInit: Transfer list initialization Fails, Status = %r\n", Status));
++    DEBUG ((DEBUG_ERROR, "[UFS] Step 4 FAILED: TRL Init, Status = %r\n", Status));
++    gBS->Stall (5000000);
+     return Status;
+   }
++  DEBUG ((DEBUG_ERROR, "[UFS] Step 4 SUCCESS: TRL Initialized\n"));
+ 
+-  DEBUG ((DEBUG_INFO, "UfsControllerInit Finished\n"));
++  DEBUG ((DEBUG_ERROR, "[UFS] ControllerInit ALL SUCCESS!\n"));
+   return EFI_SUCCESS;
+ }
+ 
+diff --git a/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBus.c b/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBus.c
+index 0c153bc..0f4f95e 100644
+--- a/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBus.c
++++ b/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBus.c
+@@ -119,16 +119,20 @@ UsbIoControlTransfer (
+ 
+   if (EFI_ERROR (Status) || (*UsbStatus != EFI_USB_NOERROR)) {
+     //
+-    // Clear TT buffer when CTRL/BULK split transaction failes
+-    // Clear the TRANSLATOR TT buffer, not parent's buffer
++    // Clear TT buffer when CTRL/BULK split transaction fails (except clean STALL).
++    // Clear the TRANSLATOR TT buffer, not parent's buffer.
+     //
+     ASSERT (Dev->Translator.TranslatorHubAddress < Dev->Bus->MaxDevices);
+-    if (Dev->Translator.TranslatorHubAddress != 0) {
++    if ((Dev->Translator.TranslatorHubAddress != 0) &&
++        (Dev->Address != 0) &&
++        (*UsbStatus != EFI_USB_ERR_STALL) &&
++        (Dev->Bus->Devices[Dev->Translator.TranslatorHubAddress] != NULL))
++    {
+       UsbHubCtrlClearTTBuffer (
+         Dev->Bus->Devices[Dev->Translator.TranslatorHubAddress],
+         Dev->Translator.TranslatorPortNumber,
+         Dev->Address,
+-        0,
++        (Direction == EfiUsbDataIn) ? 0x80 : 0,
+         USB_ENDPOINT_CONTROL
+         );
+     }
+@@ -309,16 +313,19 @@ UsbIoBulkTransfer (
+ 
+   if (EFI_ERROR (Status) || (*UsbStatus != EFI_USB_NOERROR)) {
+     //
+-    // Clear TT buffer when CTRL/BULK split transaction failes.
+-    // Clear the TRANSLATOR TT buffer, not parent's buffer
++    // Clear TT buffer when CTRL/BULK split transaction fails (except clean STALL).
++    // Clear the TRANSLATOR TT buffer, not parent's buffer.
+     //
+     ASSERT (Dev->Translator.TranslatorHubAddress < Dev->Bus->MaxDevices);
+-    if (Dev->Translator.TranslatorHubAddress != 0) {
++    if ((Dev->Translator.TranslatorHubAddress != 0) &&
++        (*UsbStatus != EFI_USB_ERR_STALL) &&
++        (Dev->Bus->Devices[Dev->Translator.TranslatorHubAddress] != NULL))
++    {
+       UsbHubCtrlClearTTBuffer (
+         Dev->Bus->Devices[Dev->Translator.TranslatorHubAddress],
+         Dev->Translator.TranslatorPortNumber,
+         Dev->Address,
+-        0,
++        Endpoint,
+         USB_ENDPOINT_BULK
+         );
+     }
+diff --git a/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBus.h b/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBus.h
+index d775ca1..e229b16 100644
+--- a/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBus.h
++++ b/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBus.h
+@@ -133,10 +133,10 @@ typedef struct _USB_HUB_API    USB_HUB_API;
+ #define USB_CLEAR_FEATURE_REQUEST_TIMEOUT  10
+ 
+ //
+-// Bus raises TPL to TPL_NOTIFY to serialize all its operations
++// Bus raises TPL to TPL_CALLBACK to serialize all its operations
+ // to protect shared data structures.
+ //
+-#define  USB_BUS_TPL  TPL_NOTIFY
++#define  USB_BUS_TPL  TPL_CALLBACK
+ 
+ #define  USB_INTERFACE_SIGNATURE  SIGNATURE_32 ('U', 'S', 'B', 'I')
+ #define  USB_BUS_SIGNATURE        SIGNATURE_32 ('U', 'S', 'B', 'B')
+diff --git a/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbDesc.c b/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbDesc.c
+index c4fed47..04dd47c 100644
+--- a/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbDesc.c
++++ b/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbDesc.c
+@@ -446,6 +446,27 @@ UsbParseConfigDesc (
+   // end of their config descriptors
+   //
+   while (Len >= sizeof (EFI_USB_INTERFACE_DESCRIPTOR)) {
++    while (Len >= sizeof (USB_DESC_HEAD)) {
++      USB_DESC_HEAD  *NextHead;
++
++      NextHead = (USB_DESC_HEAD *)DescBuf;
++      if (NextHead->Type == USB_DESC_TYPE_INTERFACE) {
++        break;
++      }
++
++      if ((NextHead->Len < sizeof (USB_DESC_HEAD)) || (NextHead->Len > Len)) {
++        Len = 0;
++        break;
++      }
++
++      DescBuf += NextHead->Len;
++      Len     -= NextHead->Len;
++    }
++
++    if (Len < sizeof (EFI_USB_INTERFACE_DESCRIPTOR)) {
++      break;
++    }
++
+     Setting = UsbParseInterfaceDesc (DescBuf, Len, &Consumed);
+ 
+     if (Setting == NULL) {
+diff --git a/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbEnumer.c b/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbEnumer.c
+index f401aa3..714c53f 100644
+--- a/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbEnumer.c
++++ b/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbEnumer.c
+@@ -282,14 +282,53 @@ UsbConnectDriver (
+     // Only recursively wanted usb child device
+     //
+     if (UsbBusIsWantedUsbIO (UsbIf->Device->Bus, UsbIf)) {
++      UINT8   IfClass    = 0;
++      UINT8   IfProto    = 0;
++      BOOLEAN IsBootCls  = FALSE;
++      UINTN   ConnectTry = 0;
++
++      if (UsbIf->IfSetting != NULL) {
++        IfClass   = UsbIf->IfSetting->Desc.InterfaceClass;
++        IfProto   = UsbIf->IfSetting->Desc.InterfaceProtocol;
++        IsBootCls = (IfClass == 0x08) || ((IfClass == 0x03) && ((IfProto == 0x01) || (IfProto == 0x02)));
++      }
++
+       OldTpl = UsbGetCurrentTpl ();
+       DEBUG ((DEBUG_INFO, "UsbConnectDriver: TPL before connect is %d, %p\n", (UINT32)OldTpl, UsbIf->Handle));
+ 
+       gBS->RestoreTPL (TPL_CALLBACK);
+ 
+-      Status           = gBS->ConnectController (UsbIf->Handle, NULL, NULL, TRUE);
++      for (ConnectTry = 0; ConnectTry < (IsBootCls ? 3U : 1U); ConnectTry++) {
++        if (!UsbIf->Device->Connected) {
++          Status = EFI_DEVICE_ERROR;
++          break;
++        }
++
++        if (ConnectTry > 0) {
++          gBS->Stall (250000);
++        }
++
++        Status = gBS->ConnectController (UsbIf->Handle, NULL, NULL, TRUE);
++        if (!EFI_ERROR (Status)) {
++          break;
++        }
++      }
++
+       UsbIf->IsManaged = (BOOLEAN) !EFI_ERROR (Status);
+ 
++      if (IsBootCls) {
++        UINT16  Vid = (UsbIf->Device->DevDesc != NULL) ? UsbIf->Device->DevDesc->Desc.IdVendor : 0;
++        UINT16  Pid = (UsbIf->Device->DevDesc != NULL) ? UsbIf->Device->DevDesc->Desc.IdProduct : 0;
++        DEBUG ((
++          DEBUG_ERROR,
++          "[USB] ConnectDriver VID=%04x PID=%04x Cls=%02x -> %r\n",
++          Vid,
++          Pid,
++          IfClass,
++          Status
++          ));
++      }
++
+       DEBUG ((DEBUG_INFO, "UsbConnectDriver: TPL after connect is %d\n", (UINT32)UsbGetCurrentTpl ()));
+       ASSERT (UsbGetCurrentTpl () == TPL_CALLBACK);
+ 
+@@ -491,7 +530,21 @@ UsbDisconnectDriver (
+ 
+     gBS->RestoreTPL (TPL_CALLBACK);
+ 
+-    Status = gBS->DisconnectController (UsbIf->Handle, NULL, NULL);
++    //
++    // Peel stacked child drivers (e.g. Fat -> Partition -> DiskIo -> UsbMass,
++    // ConSplitter -> ConPlatform -> UsbKb) cleanly on hot-unplug.
++    //
++    for (UINTN Pass = 0; Pass < 4; Pass++) {
++      Status = gBS->DisconnectController (UsbIf->Handle, NULL, NULL);
++      if (EFI_ERROR (Status)) {
++        break;
++      }
++    }
++
++    if (Status == EFI_NOT_FOUND) {
++      Status = EFI_SUCCESS;
++    }
++
+     if (!EFI_ERROR (Status)) {
+       UsbIf->IsManaged = FALSE;
+     }
+@@ -536,7 +589,7 @@ UsbRemoveConfig (
+     Status = UsbDisconnectDriver (UsbIf);
+     if (!EFI_ERROR (Status)) {
+       Status = UsbFreeInterface (UsbIf);
+-      if (EFI_ERROR (Status)) {
++      if (EFI_ERROR (Status) && Device->Connected) {
+         UsbConnectDriver (UsbIf);
+       }
+     }
+@@ -718,7 +771,7 @@ UsbEnumerateNewDev (
+     return EFI_OUT_OF_RESOURCES;
+   }
+ 
+-  RetryCount = 3;
++  RetryCount = 5;
+ 
+ DeviceRetry:
+   //
+@@ -748,7 +801,7 @@ DeviceRetry:
+   // |                    |   | and then get the total length.                     |
+   // +--------------------+--------------------------------------------------------+
+   //
+-  Child->EnumScript = RetryCount;
++  Child->EnumScript = (RetryCount > 3) ? 3 : RetryCount;
+ 
+   if (!USB_BIT_IS_SET (PortState.PortStatus, USB_PORT_STAT_CONNECTION)) {
+     DEBUG ((DEBUG_ERROR, "UsbEnumerateNewDev: No device present at port %d\n", Port));
+@@ -915,6 +968,19 @@ ON_ERROR:
+   //
+   OriginalStatus = Status;
+   Status         = HubApi->GetPortStatus (HubIf, Port, &PortState);
++  if ((EFI_ERROR (Status) || (!USB_BIT_IS_SET (PortState.PortStatus, USB_PORT_STAT_CONNECTION))) && (RetryCount > 0)) {
++    UINTN  DebounceTry;
++
++    for (DebounceTry = 0; DebounceTry < 5; DebounceTry++) {
++      gBS->Stall (100000);
++      Status = HubApi->GetPortStatus (HubIf, Port, &PortState);
++      if (!EFI_ERROR (Status) && USB_BIT_IS_SET (PortState.PortStatus, USB_PORT_STAT_CONNECTION)) {
++        DEBUG ((DEBUG_ERROR, "[USB] Port %d reconnected during debounce (try %u)\n", Port, (UINT32)(DebounceTry + 1)));
++        break;
++      }
++    }
++  }
++
+   if (EFI_ERROR (Status) || (!USB_BIT_IS_SET (PortState.PortStatus, USB_PORT_STAT_CONNECTION))) {
+     DEBUG ((DEBUG_ERROR, "Device is gone. Don't reset the port\n"));
+     Status = EFI_NOT_FOUND;
+@@ -1064,6 +1130,11 @@ UsbEnumeratePort (
+     UsbRemoveDevice (Child);
+   }
+ 
++  if (UsbFindChild (HubIf, Port) != NULL) {
++    DEBUG ((DEBUG_ERROR, "[USB] Port %d old child still busy, deferring re-enumeration\n", Port));
++    return EFI_DEVICE_ERROR;
++  }
++
+   if (USB_BIT_IS_SET (PortState.PortStatus, USB_PORT_STAT_CONNECTION)) {
+     //
+     // Now, new device connected, enumerate and configure the device
+diff --git a/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbHub.c b/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbHub.c
+index c01210e..f2ed406 100644
+--- a/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbHub.c
++++ b/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbHub.c
+@@ -160,6 +160,35 @@ UsbHubCtrlClearPortFeature (
+   @retval Others                Failed to clear the TT buffer.
+ 
+ **/
++EFI_STATUS
++UsbHubCtrlResetTT (
++  IN USB_DEVICE  *HubDev,
++  IN UINT8       Port
++  )
++{
++  UINT16  TtIndex;
++
++  if ((HubDev == NULL) || !HubDev->Connected || (HubDev->DevDesc == NULL)) {
++    return EFI_DEVICE_ERROR;
++  }
++
++  TtIndex = (HubDev->DevDesc->Desc.DeviceProtocol == 2) ?
++            ((Port > 0) ? (UINT16)Port : 1) :
++            1;
++
++  return UsbCtrlRequest (
++           HubDev,
++           EfiUsbNoData,
++           USB_REQ_TYPE_CLASS,
++           USB_HUB_TARGET_PORT,
++           USB_HUB_REQ_RESET_TT,
++           0,
++           TtIndex,
++           NULL,
++           0
++           );
++}
++
+ EFI_STATUS
+ UsbHubCtrlClearTTBuffer (
+   IN USB_DEVICE  *HubDev,
+@@ -171,12 +200,25 @@ UsbHubCtrlClearTTBuffer (
+ {
+   EFI_STATUS  Status;
+   UINT16      Value;
++  UINT16      TtIndex;
++
++  if ((HubDev == NULL) || !HubDev->Connected || (HubDev->DevDesc == NULL)) {
++    return EFI_DEVICE_ERROR;
++  }
+ 
+   //
+-  // Check USB2.0 spec page 424 for wValue's encoding
++  // USB 2.0 Spec 11.24.2.3:
++  //   wValue[3:0]   = EpNum
++  //   wValue[10:4]  = DevAddr
++  //   wValue[12:11] = EpType
++  //   wValue[15]    = Direction (IN = 1, OUT = 0) -> (EpNum & 0x80) << 8
++  //   wIndex        = 1 for Single-TT hub, or 1-based Port for Multi-TT hub
+   //
+-  Value = (UINT16)((EpNum & 0x0F) | (DevAddr << 4) |
+-                   ((EpType & 0x03) << 11) | ((EpNum & 0x80) << 15));
++  Value = (UINT16)((EpNum & 0x0F) | ((DevAddr & 0x7F) << 4) |
++                   ((EpType & 0x03) << 11) | ((EpNum & 0x80) << 8));
++  TtIndex = (HubDev->DevDesc->Desc.DeviceProtocol == 2) ?
++            ((Port > 0) ? (UINT16)Port : 1) :
++            1;
+ 
+   Status = UsbCtrlRequest (
+              HubDev,
+@@ -185,11 +227,15 @@ UsbHubCtrlClearTTBuffer (
+              USB_HUB_TARGET_PORT,
+              USB_HUB_REQ_CLEAR_TT,
+              Value,
+-             (UINT16)(Port + 1),
++             TtIndex,
+              NULL,
+              0
+              );
+ 
++  if (EFI_ERROR (Status)) {
++    Status = UsbHubCtrlResetTT (HubDev, Port);
++  }
++
+   return Status;
+ }
+ 
+@@ -484,7 +530,7 @@ UsbOnHubInterrupt (
+     // If endpoint is stalled, clear the stall. Use UsbIo to access
+     // the control transfer so internal status are maintained.
+     //
+-    if (USB_BIT_IS_SET (Result, EFI_USB_ERR_STALL)) {
++    if (USB_BIT_IS_SET (Result, EFI_USB_ERR_STALL) && HubIf->IsHub && HubIf->Device->Connected) {
+       UsbIoClearFeature (
+         UsbIo,
+         USB_TARGET_ENDPOINT,
+@@ -511,6 +557,10 @@ UsbOnHubInterrupt (
+       return Status;
+     }
+ 
++    if (!HubIf->IsHub || !HubIf->Device->Connected) {
++      return EFI_SUCCESS;
++    }
++
+     Status = UsbIo->UsbAsyncInterruptTransfer (
+                       UsbIo,
+                       EpDesc->EndpointAddress,
+@@ -538,13 +588,30 @@ UsbOnHubInterrupt (
+   // practise since UsbOnHubInterrupt is called in the context
+   // of host controller's AsyncInterrupt monitor.
+   //
+-  HubIf->ChangeMap = AllocateZeroPool (DataLength);
++  {
++    UINTN  MapLen;
++    UINTN  AllocLen;
++    UINTN  CopyLen;
++    UINTN  Index;
++
++    MapLen   = HubIf->NumOfPort / 8 + 1;
++    AllocLen = (DataLength > MapLen) ? DataLength : MapLen;
++    CopyLen  = (DataLength < AllocLen) ? DataLength : AllocLen;
++
++    if (HubIf->ChangeMap == NULL) {
++      HubIf->ChangeMap = AllocateZeroPool (AllocLen);
++      if (HubIf->ChangeMap == NULL) {
++        return EFI_OUT_OF_RESOURCES;
++      }
+ 
+-  if (HubIf->ChangeMap == NULL) {
+-    return EFI_OUT_OF_RESOURCES;
++      CopyMem (HubIf->ChangeMap, Data, CopyLen);
++    } else {
++      for (Index = 0; Index < CopyLen; Index++) {
++        HubIf->ChangeMap[Index] |= ((UINT8 *)Data)[Index];
++      }
++    }
+   }
+ 
+-  CopyMem (HubIf->ChangeMap, Data, DataLength);
+   gBS->SignalEvent (HubIf->HubNotify);
+ 
+   return EFI_SUCCESS;
+@@ -645,10 +712,17 @@ UsbHubInit (
+     }
+ 
+     //
+-    // Update for the usb hub has no power on delay requirement
++    // Wait for hub port power stabilization (minimum 100 ms on cold boot).
+     //
+-    if (HubDesc->PwrOn2PwrGood > 0) {
+-      gBS->Stall (HubDesc->PwrOn2PwrGood * USB_SET_PORT_POWER_STALL);
++    {
++      UINTN  PowerDelayUs;
++
++      PowerDelayUs = (UINTN)HubDesc->PwrOn2PwrGood * USB_SET_PORT_POWER_STALL;
++      if (PowerDelayUs < 100000) {
++        PowerDelayUs = 100000;
++      }
++
++      gBS->Stall (PowerDelayUs);
+     }
+ 
+     UsbHubAckHubStatus (HubIf->Device);
+@@ -901,24 +975,28 @@ UsbHubRelease (
+   )
+ {
+   EFI_USB_IO_PROTOCOL  *UsbIo;
+-  EFI_STATUS           Status;
+ 
+-  UsbIo  = &HubIf->UsbIo;
+-  Status = UsbIo->UsbAsyncInterruptTransfer (
+-                    UsbIo,
+-                    HubIf->HubEp->Desc.EndpointAddress,
+-                    FALSE,
+-                    USB_HUB_POLL_INTERVAL,
+-                    0,
+-                    NULL,
+-                    0
+-                    );
++  UsbIo = &HubIf->UsbIo;
++  if (HubIf->HubEp != NULL) {
++    UsbIo->UsbAsyncInterruptTransfer (
++             UsbIo,
++             HubIf->HubEp->Desc.EndpointAddress,
++             FALSE,
++             USB_HUB_POLL_INTERVAL,
++             0,
++             NULL,
++             0
++             );
++  }
+ 
+-  if (EFI_ERROR (Status)) {
+-    return Status;
++  if (HubIf->HubNotify != NULL) {
++    gBS->CloseEvent (HubIf->HubNotify);
+   }
+ 
+-  gBS->CloseEvent (HubIf->HubNotify);
++  if (HubIf->ChangeMap != NULL) {
++    gBS->FreePool (HubIf->ChangeMap);
++    HubIf->ChangeMap = NULL;
++  }
+ 
+   HubIf->IsHub     = FALSE;
+   HubIf->HubApi    = NULL;
+diff --git a/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbHub.h b/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbHub.h
+index d3a1402..c89d5c5 100644
+--- a/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbHub.h
++++ b/MdeModulePkg/Bus/Usb/UsbBusDxe/UsbHub.h
+@@ -140,6 +140,23 @@ UsbHubCtrlClearTTBuffer (
+   IN UINT16      EpType
+   );
+ 
++/**
++  Reset the transaction translator of a high-speed hub when clearing a single TT
++  buffer fails or the TT wedges on periodic/split errors.
++
++  @param  HubDev                The hub device.
++  @param  Port                  The port of the hub (1-based).
++
++  @retval EFI_SUCCESS           The TT was reset.
++  @retval Others                Failed to reset the TT.
++
++**/
++EFI_STATUS
++UsbHubCtrlResetTT (
++  IN USB_DEVICE  *HubDev,
++  IN UINT8       Port
++  );
++
+ /**
+   Test whether the interface is a hub interface.
+ 
+diff --git a/MdeModulePkg/Bus/Usb/UsbKbDxe/EfiKey.c b/MdeModulePkg/Bus/Usb/UsbKbDxe/EfiKey.c
+index bcda072..e6431c3 100644
+--- a/MdeModulePkg/Bus/Usb/UsbKbDxe/EfiKey.c
++++ b/MdeModulePkg/Bus/Usb/UsbKbDxe/EfiKey.c
+@@ -526,6 +526,34 @@ USBKeyboardDriverBindingStop (
+     UsbKeyboardDevice->DevicePath
+     );
+ 
++  Status = gBS->UninstallMultipleProtocolInterfaces (
++                  Controller,
++                  &gEfiSimpleTextInProtocolGuid,
++                  &UsbKeyboardDevice->SimpleInput,
++                  &gEfiSimpleTextInputExProtocolGuid,
++                  &UsbKeyboardDevice->SimpleInputEx,
++                  NULL
++                  );
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
++
++  //
++  // Cancel pending keyboard timers before stopping async interrupt transfers
++  // so DelayedRecoveryEvent cannot race at TPL_NOTIFY during disconnect.
++  //
++  if (UsbKeyboardDevice->DelayedRecoveryEvent != NULL) {
++    gBS->SetTimer (UsbKeyboardDevice->DelayedRecoveryEvent, TimerCancel, 0);
++  }
++
++  if (UsbKeyboardDevice->RepeatTimer != NULL) {
++    gBS->SetTimer (UsbKeyboardDevice->RepeatTimer, TimerCancel, 0);
++  }
++
++  if (UsbKeyboardDevice->TimerEvent != NULL) {
++    gBS->SetTimer (UsbKeyboardDevice->TimerEvent, TimerCancel, 0);
++  }
++
+   //
+   // Delete the Asynchronous Interrupt Transfer from this device
+   //
+@@ -545,15 +573,6 @@ USBKeyboardDriverBindingStop (
+          This->DriverBindingHandle,
+          Controller
+          );
+-
+-  Status = gBS->UninstallMultipleProtocolInterfaces (
+-                  Controller,
+-                  &gEfiSimpleTextInProtocolGuid,
+-                  &UsbKeyboardDevice->SimpleInput,
+-                  &gEfiSimpleTextInputExProtocolGuid,
+-                  &UsbKeyboardDevice->SimpleInputEx,
+-                  NULL
+-                  );
+   //
+   // Free all resources.
+   //
+diff --git a/MdeModulePkg/Bus/Usb/UsbKbDxe/KeyBoard.c b/MdeModulePkg/Bus/Usb/UsbKbDxe/KeyBoard.c
+index 3e227cb..6ce2805 100644
+--- a/MdeModulePkg/Bus/Usb/UsbKbDxe/KeyBoard.c
++++ b/MdeModulePkg/Bus/Usb/UsbKbDxe/KeyBoard.c
+@@ -384,7 +384,8 @@ IsUSBKeyboard (
+   }
+ 
+   if ((InterfaceDescriptor.InterfaceClass == CLASS_HID) &&
+-      (InterfaceDescriptor.InterfaceSubClass == SUBCLASS_BOOT) &&
++      ((InterfaceDescriptor.InterfaceSubClass == SUBCLASS_BOOT) ||
++       (InterfaceDescriptor.InterfaceSubClass == 0)) &&
+       (InterfaceDescriptor.InterfaceProtocol == PROTOCOL_KEYBOARD)
+       )
+   {
+@@ -857,6 +858,15 @@ InitUSBKeyboard (
+     }
+   }
+ 
++  DEBUG ((
++    DEBUG_INFO,
++    "InitUSBKeyboard: Intf=%u Ep=0x%02x MaxPkt=%u Interval=%u\n",
++    UsbKeyboardDevice->InterfaceDescriptor.InterfaceNumber,
++    UsbKeyboardDevice->IntEndpointDescriptor.EndpointAddress,
++    UsbKeyboardDevice->IntEndpointDescriptor.MaxPacketSize,
++    UsbKeyboardDevice->IntEndpointDescriptor.Interval
++    ));
++
+   //
+   // Set boot protocol for the USB Keyboard.
+   // This driver only supports boot protocol.
+diff --git a/MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassBoot.h b/MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassBoot.h
+index 59b9d44..17691ce 100644
+--- a/MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassBoot.h
++++ b/MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassBoot.h
+@@ -58,9 +58,9 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
+ #define USB_PDT_SIMPLE_DIRECT  0x0E                ///< Simplified direct access device
+ 
+ //
+-// Other parameters, Max carried size is 64KB.
++// Other parameters, Max carried size is 4KB (prevents multi-TRB 64KB boundary splits on MT6899 xHCI).
+ //
+-#define USB_BOOT_MAX_CARRY_SIZE  SIZE_64KB
++#define USB_BOOT_MAX_CARRY_SIZE  SIZE_4KB
+ 
+ //
+ // Retry mass command times, set by experience
+diff --git a/MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouse.c b/MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouse.c
+index e85eb4a..5f6aaf9 100644
+--- a/MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouse.c
++++ b/MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouse.c
+@@ -308,6 +308,8 @@ USBMouseDriverBindingStart (
+   PollingInterval = UsbMouseDevice->IntEndpointDescriptor.Interval;
+   PacketSize      = (UINT8)(UsbMouseDevice->IntEndpointDescriptor.MaxPacketSize);
+ 
++  UsbMouseDevice->ConsecutiveErrors = 0;
++
+   Status = UsbIo->UsbAsyncInterruptTransfer (
+                     UsbIo,
+                     EndpointAddr,
+@@ -330,6 +332,15 @@ USBMouseDriverBindingStart (
+     goto ErrorExit;
+   }
+ 
++  DEBUG ((
++    DEBUG_ERROR,
++    "[USB] Mouse started: Intf=%u Ep=0x%02x MaxPkt=%u Interval=%u\n",
++    UsbMouseDevice->InterfaceDescriptor.InterfaceNumber,
++    EndpointAddr,
++    PacketSize,
++    PollingInterval
++    ));
++
+   UsbMouseDevice->ControllerNameTable = NULL;
+   AddUnicodeString2 (
+     "eng",
+@@ -363,6 +374,11 @@ ErrorExit:
+            );
+ 
+     if (UsbMouseDevice != NULL) {
++      if (UsbMouseDevice->DelayedRecoveryEvent != NULL) {
++        gBS->CloseEvent (UsbMouseDevice->DelayedRecoveryEvent);
++        UsbMouseDevice->DelayedRecoveryEvent = NULL;
++      }
++
+       if ((UsbMouseDevice->SimplePointerProtocol).WaitForInput != NULL) {
+         gBS->CloseEvent ((UsbMouseDevice->SimplePointerProtocol).WaitForInput);
+       }
+@@ -430,6 +446,23 @@ USBMouseDriverBindingStop (
+     UsbMouseDevice->DevicePath
+     );
+ 
++  Status = gBS->UninstallProtocolInterface (
++                  Controller,
++                  &gEfiSimplePointerProtocolGuid,
++                  &UsbMouseDevice->SimplePointerProtocol
++                  );
++  if (EFI_ERROR (Status)) {
++    return Status;
++  }
++
++  //
++  // Cancel recovery timer before stopping async interrupt transfer
++  // so USBMouseRecoveryHandler cannot race at TPL_NOTIFY during disconnect.
++  //
++  if (UsbMouseDevice->DelayedRecoveryEvent != NULL) {
++    gBS->SetTimer (UsbMouseDevice->DelayedRecoveryEvent, TimerCancel, 0);
++  }
++
+   //
+   // Delete the Asynchronous Interrupt Transfer from this device
+   //
+@@ -443,15 +476,6 @@ USBMouseDriverBindingStop (
+            NULL
+            );
+ 
+-  Status = gBS->UninstallProtocolInterface (
+-                  Controller,
+-                  &gEfiSimplePointerProtocolGuid,
+-                  &UsbMouseDevice->SimplePointerProtocol
+-                  );
+-  if (EFI_ERROR (Status)) {
+-    return Status;
+-  }
+-
+   gBS->CloseProtocol (
+          Controller,
+          &gEfiUsbIoProtocolGuid,
+@@ -508,7 +532,8 @@ IsUsbMouse (
+   }
+ 
+   if ((InterfaceDescriptor.InterfaceClass == CLASS_HID) &&
+-      (InterfaceDescriptor.InterfaceSubClass == SUBCLASS_BOOT) &&
++      ((InterfaceDescriptor.InterfaceSubClass == SUBCLASS_BOOT) ||
++       (InterfaceDescriptor.InterfaceSubClass == 0)) &&
+       (InterfaceDescriptor.InterfaceProtocol == PROTOCOL_MOUSE)
+       )
+   {
+@@ -549,8 +574,11 @@ InitializeUsbMouseDevice (
+   UINT16                     Total;
+   USB_DESC_HEAD              *Head;
+   BOOLEAN                    Start;
++  BOOLEAN                    ParsedReport;
+ 
+-  UsbIo = UsbMouseDev->UsbIo;
++  UsbIo        = UsbMouseDev->UsbIo;
++  Protocol     = REPORT_PROTOCOL;
++  ParsedReport = FALSE;
+ 
+   //
+   // Get the current configuration descriptor. Note that it doesn't include other descriptors.
+@@ -592,23 +620,23 @@ InitializeUsbMouseDevice (
+ 
+   //
+   // Get HID descriptor from the receipt of Get_Descriptor(Configuration) request.
+-  // This algorithm is based on the fact that the HID descriptor shall be interleaved
+-  // between the interface and endpoint descriptors for HID interfaces.
+   //
+-  while (Total < ConfigDesc.TotalLength) {
++  while (Total + sizeof (USB_DESC_HEAD) <= ConfigDesc.TotalLength) {
++    if ((Head->Len < sizeof (USB_DESC_HEAD)) || (Total + Head->Len > ConfigDesc.TotalLength)) {
++      break;
++    }
++
+     if (Head->Type == USB_DESC_TYPE_INTERFACE) {
++      if (Start) {
++        break;
++      }
++
+       if ((((USB_INTERFACE_DESCRIPTOR *)Head)->InterfaceNumber == UsbMouseDev->InterfaceDescriptor.InterfaceNumber) &&
+           (((USB_INTERFACE_DESCRIPTOR *)Head)->AlternateSetting == UsbMouseDev->InterfaceDescriptor.AlternateSetting))
+       {
+         Start = TRUE;
+       }
+-    }
+-
+-    if (Start && (Head->Type == USB_DESC_TYPE_ENDPOINT)) {
+-      break;
+-    }
+-
+-    if (Start && (Head->Type == USB_DESC_TYPE_HID)) {
++    } else if (Start && (Head->Type == USB_DESC_TYPE_HID)) {
+       MouseHidDesc = (EFI_USB_HID_DESCRIPTOR *)Head;
+       break;
+     }
+@@ -617,48 +645,36 @@ InitializeUsbMouseDevice (
+     Head  = (USB_DESC_HEAD *)((UINT8 *)Buf + Total);
+   }
+ 
+-  if (MouseHidDesc == NULL) {
+-    FreePool (Buf);
+-    return EFI_UNSUPPORTED;
+-  }
+-
+-  //
+-  // Get report descriptor
+-  //
+-  if (MouseHidDesc->HidClassDesc[0].DescriptorType != USB_DESC_TYPE_REPORT) {
+-    FreePool (Buf);
+-    return EFI_UNSUPPORTED;
+-  }
+-
+-  ReportDesc = AllocateZeroPool (MouseHidDesc->HidClassDesc[0].DescriptorLength);
+-  ASSERT (ReportDesc != NULL);
+-
+-  Status = UsbGetReportDescriptor (
+-             UsbIo,
+-             UsbMouseDev->InterfaceDescriptor.InterfaceNumber,
+-             MouseHidDesc->HidClassDesc[0].DescriptorLength,
+-             ReportDesc
+-             );
++  if ((MouseHidDesc != NULL) &&
++      (MouseHidDesc->HidClassDesc[0].DescriptorType == USB_DESC_TYPE_REPORT) &&
++      (MouseHidDesc->HidClassDesc[0].DescriptorLength > 0))
++  {
++    ReportDesc = AllocateZeroPool (MouseHidDesc->HidClassDesc[0].DescriptorLength);
++    if (ReportDesc != NULL) {
++      Status = UsbGetReportDescriptor (
++                 UsbIo,
++                 UsbMouseDev->InterfaceDescriptor.InterfaceNumber,
++                 MouseHidDesc->HidClassDesc[0].DescriptorLength,
++                 ReportDesc
++                 );
++
++      if (!EFI_ERROR (Status)) {
++        Status = ParseMouseReportDescriptor (
++                   UsbMouseDev,
++                   ReportDesc,
++                   MouseHidDesc->HidClassDesc[0].DescriptorLength
++                   );
++        if (!EFI_ERROR (Status)) {
++          ParsedReport = TRUE;
++        }
++      }
+ 
+-  if (EFI_ERROR (Status)) {
+-    FreePool (Buf);
+-    FreePool (ReportDesc);
+-    return Status;
++      FreePool (ReportDesc);
++    }
+   }
+ 
+-  //
+-  // Parse report descriptor
+-  //
+-  Status = ParseMouseReportDescriptor (
+-             UsbMouseDev,
+-             ReportDesc,
+-             MouseHidDesc->HidClassDesc[0].DescriptorLength
+-             );
+-
+-  if (EFI_ERROR (Status)) {
+-    FreePool (Buf);
+-    FreePool (ReportDesc);
+-    return Status;
++  if (!ParsedReport || (UsbMouseDev->NumberOfButtons == 0)) {
++    UsbMouseDev->NumberOfButtons = 2;
+   }
+ 
+   //
+@@ -678,30 +694,32 @@ InitializeUsbMouseDevice (
+   UsbMouseDev->Mode.ResolutionZ = 8;
+ 
+   //
+-  // Set boot protocol for the USB mouse.
+-  // This driver only supports boot protocol.
++  // Try setting Boot protocol and indefinite idle rate, but do not abort if
++  // the mouse does not implement GetProtocol/SetProtocol/SetIdle (common on HID mice).
+   //
+-  UsbGetProtocolRequest (
+-    UsbIo,
+-    UsbMouseDev->InterfaceDescriptor.InterfaceNumber,
+-    &Protocol
+-    );
++  Status = UsbGetProtocolRequest (
++             UsbIo,
++             UsbMouseDev->InterfaceDescriptor.InterfaceNumber,
++             &Protocol
++             );
++  if (EFI_ERROR (Status)) {
++    Protocol = REPORT_PROTOCOL;
++  }
++
+   if (Protocol != BOOT_PROTOCOL) {
+     Status = UsbSetProtocolRequest (
+                UsbIo,
+                UsbMouseDev->InterfaceDescriptor.InterfaceNumber,
+                BOOT_PROTOCOL
+                );
+-
+     if (EFI_ERROR (Status)) {
+-      FreePool (Buf);
+-      FreePool (ReportDesc);
+-      return Status;
++      DEBUG ((DEBUG_WARN, "UsbMouse: SetProtocol(BOOT) failed (%r), continuing\n", Status));
+     }
+   }
+ 
++  UsbSetIdleRequest (UsbIo, UsbMouseDev->InterfaceDescriptor.InterfaceNumber, 0, 0);
++
+   FreePool (Buf);
+-  FreePool (ReportDesc);
+ 
+   //
+   // Create event for delayed recovery, which deals with device error.
+@@ -766,6 +784,8 @@ OnMouseInterruptComplete (
+       UsbMouseDevice->DevicePath
+       );
+ 
++    UsbMouseDevice->ConsecutiveErrors++;
++
+     if ((Result & EFI_USB_ERR_STALL) == EFI_USB_ERR_STALL) {
+       EndpointAddr = UsbMouseDevice->IntEndpointDescriptor.EndpointAddress;
+ 
+@@ -777,8 +797,8 @@ OnMouseInterruptComplete (
+     }
+ 
+     //
+-    // Delete & Submit this interrupt again
+-    // Handler of DelayedRecoveryEvent triggered by timer will re-submit the interrupt.
++    // Delete & Submit this interrupt again with bounded backoff so a failing mouse
++    // cannot wedge the hub's Single-TT and kill other devices (like the keyboard).
+     //
+     UsbIo->UsbAsyncInterruptTransfer (
+              UsbIo,
+@@ -789,17 +809,27 @@ OnMouseInterruptComplete (
+              NULL,
+              NULL
+              );
+-    //
+-    // EFI_USB_INTERRUPT_DELAY is defined in USB standard for error handling.
+-    //
+-    gBS->SetTimer (
+-           UsbMouseDevice->DelayedRecoveryEvent,
+-           TimerRelative,
+-           EFI_USB_INTERRUPT_DELAY
+-           );
++
++    if ((UsbMouseDevice->ConsecutiveErrors <= 5) && (UsbMouseDevice->DelayedRecoveryEvent != NULL)) {
++      gBS->SetTimer (
++             UsbMouseDevice->DelayedRecoveryEvent,
++             TimerRelative,
++             EFI_USB_INTERRUPT_DELAY * UsbMouseDevice->ConsecutiveErrors
++             );
++    } else {
++      DEBUG ((
++        DEBUG_ERROR,
++        "[USB] Mouse paused after %u consecutive errors (Result=0x%x) to protect hub\n",
++        UsbMouseDevice->ConsecutiveErrors,
++        Result
++        ));
++    }
++
+     return EFI_DEVICE_ERROR;
+   }
+ 
++  UsbMouseDevice->ConsecutiveErrors = 0;
++
+   //
+   // If no error and no data, just return EFI_SUCCESS.
+   //
+diff --git a/MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouse.h b/MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouse.h
+index a8f73e0..691e4b8 100644
+--- a/MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouse.h
++++ b/MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouse.h
+@@ -75,6 +75,7 @@ typedef struct {
+   EFI_SIMPLE_POINTER_MODE         Mode;
+   BOOLEAN                         StateChanged;
+   USB_MOUSE_BUTTON_DATA           PrivateData;
++  UINT32                          ConsecutiveErrors;
+   EFI_UNICODE_STRING_TABLE        *ControllerNameTable;
+ } USB_MOUSE_DEV;
+ 
+diff --git a/MdeModulePkg/Core/Dxe/Image/Image.c b/MdeModulePkg/Core/Dxe/Image/Image.c
+index eb2ce42..1f8ae97 100644
+--- a/MdeModulePkg/Core/Dxe/Image/Image.c
++++ b/MdeModulePkg/Core/Dxe/Image/Image.c
+@@ -861,16 +861,6 @@ CoreLoadPeImage (
+   }
+ 
+   //
+-  // Print the load address and the PDB file name if it is available
+-  //
+-
+-  DEBUG ((
+-    DEBUG_INFO | DEBUG_LOAD,
+-    "Loading driver at 0x%11p EntryPoint=0x%11p ",
+-    (VOID *)(UINTN)Image->ImageContext.ImageAddress,
+-    FUNCTION_ENTRY_POINT (Image->ImageContext.EntryPoint)
+-    ));
+-
+   //
+   // Print Module Name by Pdb file path.
+   // Windows and Unix style file path are all trimmed correctly.
+@@ -906,11 +896,17 @@ CoreLoadPeImage (
+     if (Index == sizeof (EfiFileName) - 4) {
+       EfiFileName[Index] = 0;
+     }
+-
+-    DEBUG ((DEBUG_INFO | DEBUG_LOAD, "%a", EfiFileName));   // &Image->ImageContext.PdbPointer[StartIndex]));
++  } else {
++    CopyMem (EfiFileName, "Unknown.efi", sizeof ("Unknown.efi"));
+   }
+ 
+-  DEBUG ((DEBUG_INFO | DEBUG_LOAD, "\n"));
++  DEBUG ((
++    DEBUG_INFO | DEBUG_LOAD,
++    "Loading [%a] at 0x%11p (Entry=0x%11p)\n",
++    EfiFileName,
++    (VOID *)(UINTN)Image->ImageContext.ImageAddress,
++    FUNCTION_ENTRY_POINT (Image->ImageContext.EntryPoint)
++    ));
+ 
+   return EFI_SUCCESS;
+ 
+diff --git a/MdeModulePkg/Library/IoMmuLibNull/IoMmuLibNull.c b/MdeModulePkg/Library/IoMmuLibNull/IoMmuLibNull.c
+index 9b1beae..2671946 100644
+--- a/MdeModulePkg/Library/IoMmuLibNull/IoMmuLibNull.c
++++ b/MdeModulePkg/Library/IoMmuLibNull/IoMmuLibNull.c
+@@ -47,6 +47,12 @@ IoMmuMap (
+   OUT    VOID                   **Mapping
+   )
+ {
++  if (DeviceAddress != NULL) {
++    *DeviceAddress = (EFI_PHYSICAL_ADDRESS)(UINTN)HostAddress;
++  }
++  if (Mapping != NULL) {
++    *Mapping = HostAddress;
++  }
+   return EFI_SUCCESS;
+ }
+ 
+diff --git a/SecurityPkg/Library/AuthVariableLib/AuthService.c b/SecurityPkg/Library/AuthVariableLib/AuthService.c
+index d6e9f9f..3bec1ee 100644
+--- a/SecurityPkg/Library/AuthVariableLib/AuthService.c
++++ b/SecurityPkg/Library/AuthVariableLib/AuthService.c
+@@ -29,6 +29,7 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
+ 
+ #include <Protocol/VariablePolicy.h>
+ #include <Library/VariablePolicyLib.h>
++#include <Library/UefiRuntimeLib.h>
+ 
+ #define SHA_DIGEST_SIZE_MAX  SHA512_DIGEST_SIZE
+ 
+@@ -2570,6 +2571,10 @@ VerifyTimeBasedPayloadAndUpdate (
+   AUTH_VARIABLE_INFO             OrgVariableInfo;
+   BOOLEAN                        IsDel;
+ 
++  if (EfiAtRuntime ()) {
++    return EFI_WRITE_PROTECTED;
++  }
++
+   ZeroMem (&OrgVariableInfo, sizeof (OrgVariableInfo));
+   FindStatus = mAuthVarLibContextIn->FindVariable (
+                                        VariableName,
+diff --git a/SecurityPkg/Library/AuthVariableLib/AuthVariableLib.inf b/SecurityPkg/Library/AuthVariableLib/AuthVariableLib.inf
+index 0b0f0a9..0f605de 100644
+--- a/SecurityPkg/Library/AuthVariableLib/AuthVariableLib.inf
++++ b/SecurityPkg/Library/AuthVariableLib/AuthVariableLib.inf
+@@ -43,6 +43,7 @@
+   BaseCryptLib
+   PlatformSecureLib
+   VariablePolicyLib
++  UefiRuntimeLib
+ 
+ # MU_CHANGE [BEGIN] - TCBZ2506
+ [FeaturePcd]
+diff --git a/UefiCpuPkg/Library/CpuExceptionHandlerLib/AArch64/CpuExceptionHandlerLib.c b/UefiCpuPkg/Library/CpuExceptionHandlerLib/AArch64/CpuExceptionHandlerLib.c
+index 9116ba9..cbc535b 100644
+--- a/UefiCpuPkg/Library/CpuExceptionHandlerLib/AArch64/CpuExceptionHandlerLib.c
++++ b/UefiCpuPkg/Library/CpuExceptionHandlerLib/AArch64/CpuExceptionHandlerLib.c
+@@ -435,6 +435,19 @@ DumpCpuContext (
+   // aren't guaranteed to succeed.
+   LogToConsole (UnicodeBuffer);
+ 
++  // Flush the RAM log buffer and CPU exception context to ESP if BootManagerLib registered a callback
++  {
++    volatile UINT32  *LogHdr = (volatile UINT32 *)(UINTN)0xFFFAF000ULL;
++    if (LogHdr[0] == 0x474F4C53U) {
++      volatile UINT64  *CbPtr = (volatile UINT64 *)(UINTN)(0xFFFAF000ULL + 16ULL);
++      UINT64           Cb     = *CbPtr;
++      if (Cb != 0) {
++        *CbPtr = 0;
++        ((VOID (EFIAPI *)(VOID))(UINTN)Cb) ();
++      }
++    }
++  }
++
+   ASSERT (FALSE);
+   CpuDeadLoop ();
+ }

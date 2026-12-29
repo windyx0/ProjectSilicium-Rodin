@@ -1,0 +1,59 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=HIDClass
+ClassGuid={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider=%ProviderString%
+DriverVer=12/24/2026,1.1.5.0
+CatalogFile=mt6899sens.cat
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+mt6899sens.sys = 1,,
+
+[Manufacturer]
+%VendorName%=Standard,NTARM64
+
+[Standard.NTARM64]
+%Sens.DeviceDesc%=Sens_Install, ACPI\MEDT00D0
+
+[Sens_Install.NT]
+CopyFiles=Drivers_Dir
+
+[Sens_Install.NT.HW]
+AddReg=Sens_AddReg
+
+[Sens_AddReg]
+HKR,,"LowerFilters",0x00010008,"vhf"
+
+[Drivers_Dir]
+mt6899sens.sys
+
+[Sens_Install.NT.Services]
+AddService = mt6899sens, %SPSVCINST_ASSOCSERVICE%, Sens_Service_Inst
+
+[Sens_Service_Inst]
+DisplayName    = %Sens.ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\mt6899sens.sys
+
+[Sens_Install.NT.Wdf]
+KmdfService = mt6899sens, Sens_wdfsect
+
+[Sens_wdfsect]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+ProviderString = "Project Silicium"
+VendorName = "Xiaomi / MediaTek"
+DiskName = "Project Silicium MT6899 SensorHub Driver Disk"
+Sens.DeviceDesc = "MediaTek MT6899 SCP SensorHub (Accel / Gyro / Mag / ALS / Prox)"
+Sens.ServiceDesc = "MT6899 SCP SensorHub HID Driver"

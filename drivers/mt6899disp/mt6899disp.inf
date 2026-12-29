@@ -1,0 +1,62 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=Display
+ClassGuid={4d36e968-e325-11ce-bfc1-08002be10318}
+Provider=%ProviderString%
+DriverVer=12/24/2026,1.1.0.0
+CatalogFile=mt6899disp.cat
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+mt6899disp.sys = 1,,
+
+[Manufacturer]
+%VendorName%=Standard,NTARM64
+
+[Standard.NTARM64]
+%Disp.DeviceDesc%=Disp_Install, ACPI\MEDT0030
+
+[Disp_Install.NT]
+FeatureScore=F9
+CopyFiles=Drivers_Dir
+
+[Disp_Install.NT.HW]
+AddReg=Disp_HW_AddReg
+
+[Disp_HW_AddReg]
+HKR,,"VideoDebugLevel",0x00010001,0
+
+[Drivers_Dir]
+mt6899disp.sys
+
+[Disp_Install.NT.Services]
+AddService = mt6899disp, %SPSVCINST_ASSOCSERVICE%, Disp_Service_Inst
+
+[Disp_Service_Inst]
+DisplayName    = %Disp.ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+LoadOrderGroup = Video
+ServiceBinary  = %12%\mt6899disp.sys
+
+[Disp_Install.NT.SoftwareSettings]
+AddReg = Disp_SoftwareDeviceSettings
+
+[Disp_SoftwareDeviceSettings]
+HKR,, VgaCompatible, %REG_DWORD%, 0
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+REG_DWORD = 0x00010001
+ProviderString = "Project Silicium"
+VendorName = "Xiaomi / MediaTek"
+DiskName = "Project Silicium MT6899 WDDM KMDOD Display Driver Disk"
+Disp.DeviceDesc = "MediaTek MT6899 AMOLED Display & Backlight (KMDOD)"
+Disp.ServiceDesc = "MT6899 KMDOD Display Driver"
